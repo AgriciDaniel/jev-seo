@@ -65,15 +65,22 @@ def audit(args) -> Path:
     dfs = None
     stage(3, f"location {args.location_code}, language {args.language}, budget ${args.dfs_budget:.2f}" if args.full else "skipped (add --full for rankings, keywords and backlinks)")
     t = time.monotonic()
+    seeds = [x.strip() for x in (getattr(args, "seeds", None) or "").split(",") if x.strip()][:5]
+    if seeds and not args.full:
+        raise SystemExit("--seeds needs --full")
     if args.full and args.reuse_dfs:
         prev = json.loads((Path(args.reuse_dfs) / "audit.json").read_text())
         if prev["site"]["domain"] != site["domain"] or not prev.get("dataforseo"):
             raise SystemExit(f"--reuse-dfs: {args.reuse_dfs} holds no DataForSEO data for {site['domain']}")
         dfs = prev["dataforseo"] | {"reused_from": prev["run"]["finished_at"]}
-        log(f"reusing DataForSEO data collected {prev['run']['finished_at']} (no new spend)")
+        if seeds:
+            log(f"reusing DataForSEO data collected {prev['run']['finished_at']}, except keyword ideas")
+            dfs = dfs_mod.refresh_keywords(dfs, seeds, args.dfs_budget, log=log)
+        else:
+            log(f"reusing DataForSEO data collected {prev['run']['finished_at']} (no new spend)")
     elif args.full:
         home = next((p for p in pages if p["url"] == site["final_url"]), {})
-        dfs = dfs_mod.collect(site["domain"], home, args.location_code, args.language, args.dfs_budget, log=log)
+        dfs = dfs_mod.collect(site["domain"], home, args.location_code, args.language, args.dfs_budget, log=log, seeds_override=seeds)
     timings["dataforseo"] = round(time.monotonic() - t, 1)
 
     stage(4, "skipped (--no-jev)" if args.no_jev else f"{min(len(pages), args.jev_pages)} pages, budget ${args.jev_budget:.2f}")
@@ -287,6 +294,7 @@ def main(argv=None) -> None:
         p.add_argument("--language", default="en", help="DataForSEO language code")
         p.add_argument("--dfs-budget", type=float, default=1.0, help="hard DataForSEO spend cap in USD")
         p.add_argument("--reuse-dfs", metavar="DIR", help="with --full: reuse DataForSEO data from an earlier audit folder of the same site (no new spend)")
+        p.add_argument("--seeds", help="with --full: comma-separated keyword seeds for suggestions and ideas (default: the site's top keywords, else its title); with --reuse-dfs only these calls are paid")
 
     p = sub.add_parser("audit")
     audit_opts(p)

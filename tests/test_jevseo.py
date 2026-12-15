@@ -388,6 +388,41 @@ class DataForSEOTests(unittest.TestCase):
         self.assertIn("no ranking data", sc["notes"]["visibility"])
         self.assertNotIn("--full", sc["notes"]["visibility"])
 
+    def test_title_seed_prefers_the_descriptive_segment(self):
+        from jevseo.dfs import title_seed
+
+        self.assertEqual(title_seed("TaskLuma \u2014 Time Tracking, Invoicing and CRM for Freelancers"), "Time Tracking, Invoicing and CRM for Freelancers")
+        self.assertEqual(title_seed("Acme Plumbing | Emergency plumbers in Leeds"), "Emergency plumbers in Leeds")
+        self.assertEqual(title_seed("Acme"), "Acme")
+
+    def test_refresh_keywords_pays_only_for_seed_calls(self):
+        from unittest import mock
+        from jevseo import dfs as dfs_mod
+
+        prev = dfs_fixture()
+        prev["opportunities"].append({"keyword": "drain unblocking", "volume": 200, "difficulty": 15, "intent": "commercial", "source": "gap vs rival.co.uk"})
+        calls = []
+
+        def post(self, path, task):
+            calls.append(path)
+            self.ledger["requests"] += 1
+            self.ledger["cost_usd"] += 0.01
+            kw = {"keyword_info": {"search_volume": 100}}
+            if path.endswith("keyword_suggestions/live"):
+                return {"items": [{"keyword": task["keyword"], **kw}, {"keyword": "emergency plumber leeds", **kw}]}
+            return {"items": [{"keyword": "leak detection", **kw}, {"keyword": "pipe repair", **kw}]}
+
+        with mock.patch.object(dfs_mod.DataForSEO, "available", True), mock.patch.object(dfs_mod.DataForSEO, "post", post):
+            out = dfs_mod.refresh_keywords(prev, ["pipe repair", "leak detection"], 0.25, log=lambda *_: None)
+        self.assertEqual(sorted(calls), ["dataforseo_labs/google/keyword_ideas/live"] + ["dataforseo_labs/google/keyword_suggestions/live"] * 2)
+        kws = [k["keyword"] for k in out["opportunities"]]
+        self.assertEqual(sorted(kws), ["drain unblocking", "leak detection", "pipe repair"])  # deduped, ranked dropped, gap kept
+        self.assertEqual({k["source"] for k in out["opportunities"] if k["keyword"] != "drain unblocking"}, {"suggestion"})
+        self.assertEqual(out["seeds"], ["pipe repair", "leak detection"])
+        self.assertEqual(out["ranked"], prev["ranked"])
+        self.assertEqual(out["ledger"]["requests"], 3)
+        self.assertEqual(out["reused_ledger"], prev["ledger"])
+
 
 class RenderTests(unittest.TestCase):
     def build(self, narrative=None, full=False, dfs=None):

@@ -6,7 +6,9 @@ Found by a `--full` audit of a site that DataForSEO has no rankings for:
 
 - Fixed: the PDF crashed in `--full` mode when DataForSEO returned no visibility overview. The PDF, Markdown and workbook now show n/a, and the workbook no longer writes 0 estimated visits for an unmeasured site.
 - The scorecard says search visibility was not assessed because DataForSEO has no ranking data, instead of asking for `--full` on a run that used it.
-- 40 offline tests.
+- `--seeds` sets the keyword seeds for suggestions and ideas. With `--reuse-dfs`, only those calls are paid (about 0.06 USD for 3 seeds); rankings, competitors and backlinks are reused, and the ledger says which data is new.
+- Without rankings or `--seeds`, the fallback seed is the descriptive part of the homepage title, not the whole title with the brand.
+- 42 offline tests.
 
 ## 0.1.1 (2026-09-22)
 
