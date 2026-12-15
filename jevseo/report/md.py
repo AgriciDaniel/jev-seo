@@ -82,7 +82,7 @@ def write_md(vm: dict, path: Path) -> Path:
         ov, bl = x["overview"], x["backlinks"]
         add("## Search visibility (DataForSEO)\n")
         add(f"Location {x['location_code']}, language {x['language_code']}. Traffic (ETV) is DataForSEO's estimate, not measured visits.\n")
-        add(f"| Ranking keywords | Est. monthly visits | Referring domains | Backlinks | AI answer mentions |\n|---:|---:|---:|---:|---:|\n| {ov.get('count')} | {round(ov['etv']) if ov.get('etv') is not None else 'n/a'} | {bl.get('referring_domains')} | {bl.get('backlinks')} | {(x['mentions'] or {}).get('total')} |\n")
+        add(f"| Ranking keywords | Est. monthly visits | Referring domains | Backlinks | AI answer mentions |\n|---:|---:|---:|---:|---:|\n| {ov.get('count') if ov.get('count') is not None else 'n/a'} | {round(ov['etv']) if ov.get('etv') is not None else 'n/a'} | {bl.get('referring_domains')} | {bl.get('backlinks')} | {(x['mentions'] or {}).get('total')} |\n")
         add(img(vm, "positions", "Ranking keywords by position"))
         add(img(vm, "referring_domains", "Referring domains compared"))
         add("| Keyword | Position | Searches/mo | Ranking page | Jev relevance |\n|---|---:|---:|---|---:|")

@@ -125,6 +125,7 @@ written narrative.
 | `--dfs-budget` | 1.00 | Hard DataForSEO spend cap in USD. |
 | `--location-code`, `--language` | 2840, en | DataForSEO market. |
 | `--reuse-dfs` | none | Reuse DataForSEO data from an earlier audit folder of the same site. |
+| `--seeds` | none | Comma-separated keyword seeds for ideas (default: the site's top keywords, else its title). With `--reuse-dfs`, only these idea calls are paid (about 0.06 USD for 3 seeds). |
 | `--formats` | pdf,xlsx,md | For `render` and `run`. |
 
 ## What the report contains

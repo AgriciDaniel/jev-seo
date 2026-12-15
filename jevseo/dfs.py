@@ -7,6 +7,7 @@ not `rank_absolute`, which also counts SERP features.
 """
 from __future__ import annotations
 
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -107,7 +108,48 @@ def keyword_row(item: dict) -> dict:
     }
 
 
-def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log=print) -> dict:
+def title_seed(title: str) -> str:
+    """Fallback seed: the longest title segment between separators (|, -, en or em dash, colon), usually the descriptive one, not the brand."""
+    return max(re.split(r"\s+[|\-\u2013\u2014:]\s+", title), key=len).strip()[:60]
+
+
+def seed_jobs(seeds: list[str], L: dict) -> dict:
+    jobs = {f"sugg{i}": ("dataforseo_labs/google/keyword_suggestions/live", {"keyword": s, **L, "limit": 30, "include_seed_keyword": True}) for i, s in enumerate(seeds)}
+    if seeds:
+        jobs["ideas"] = ("dataforseo_labs/google/keyword_ideas/live", {"keywords": seeds, **L, "limit": 40})
+    return jobs
+
+
+def seed_rows(res: dict, seen: set) -> list[dict]:
+    rows = []
+    for key in [k for k in res if k.startswith("sugg")] + ["ideas"]:
+        for it in (res.get(key) or {}).get("items") or []:
+            row = keyword_row(it) | {"source": "suggestion" if key.startswith("sugg") else "idea"}
+            if row["keyword"] and norm_kw(row["keyword"]) not in seen:
+                seen.add(norm_kw(row["keyword"]))
+                rows.append(row)
+    return rows
+
+
+def refresh_keywords(prev: dict, seeds: list[str], budget: float, log=print) -> dict:
+    """Reuse an earlier collection but grow keyword ideas from new seeds: only the suggestion and idea calls are paid."""
+    dfs = DataForSEO(budget, log)
+    if not dfs.available:
+        raise SystemExit("--seeds needs DATAFORSEO_USERNAME and DATAFORSEO_PASSWORD")
+    L = {"location_code": prev["location_code"], "language_code": prev["language_code"]}
+    log(f"DataForSEO: keyword suggestions and ideas for {len(seeds)} seeds: {', '.join(seeds)}")
+    jobs = seed_jobs(seeds, L)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        res = dict(zip(jobs, pool.map(lambda j: dfs.post(*j), jobs.values())))
+    seen = {norm_kw(k["keyword"]) for k in prev.get("ranked") or []}
+    gaps = [k for k in prev.get("opportunities") or [] if str(k.get("source", "")).startswith("gap")]
+    rows = seed_rows(res, seen)
+    rows += [k for k in gaps if norm_kw(k["keyword"]) not in seen]
+    log(f"DataForSEO: {len(rows)} keyword ideas; {dfs.ledger['requests']} requests, ${dfs.ledger['cost_usd']:.4f}, {dfs.ledger['failed']} failed, {dfs.ledger['skipped_budget']} skipped by budget")
+    return prev | {"opportunities": rows, "seeds": seeds, "ledger": dfs.ledger, "reused_ledger": prev.get("ledger")}
+
+
+def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log=print, seeds_override: list[str] | None = None) -> dict:
     dfs = DataForSEO(budget, log)
     out = {"available": dfs.available, "location_code": loc, "language_code": lang, "ledger": dfs.ledger}
     if not dfs.available:
@@ -149,26 +191,19 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     strong = sorted((k for k in ranked if k.get("position") and k["position"] <= 10), key=lambda k: -(k["volume"] or 0))
     rest = sorted((k for k in ranked if k not in strong), key=lambda k: (k.get("position") or 999))
     seeds = list(dict.fromkeys(k["keyword"] for k in strong + rest))[:3]
+    if seeds_override:
+        seeds = seeds_override
     if not seeds and homepage.get("title"):
-        seeds = [homepage["title"].split("|")[0].split(" - ")[0].strip()[:60]]
-    jobs = {"bulk": ("backlinks/bulk_referring_domains/live", {"targets": [domain] + rivals})}
-    for i, s in enumerate(seeds):
-        jobs[f"sugg{i}"] = ("dataforseo_labs/google/keyword_suggestions/live", {"keyword": s, **L, "limit": 30, "include_seed_keyword": True})
-    if seeds:
-        jobs["ideas"] = ("dataforseo_labs/google/keyword_ideas/live", {"keywords": seeds, **L, "limit": 40})
+        seeds = [title_seed(homepage["title"])]
+    jobs = {"bulk": ("backlinks/bulk_referring_domains/live", {"targets": [domain] + rivals})} | seed_jobs(seeds, L)
     for i, r in enumerate(rivals[:2]):
         jobs[f"gap{i}"] = ("dataforseo_labs/google/domain_intersection/live", {"target1": r, "target2": domain, "intersections": False, **L, "limit": 30,
                                                                               "order_by": ["keyword_data.keyword_info.search_volume,desc"], "filters": ["first_domain_serp_element.rank_group", "<=", 20]})
     with ThreadPoolExecutor(max_workers=4) as pool:
         res = dict(zip(jobs, pool.map(lambda j: dfs.post(*j), jobs.values())))
     out["referring_domains"] = [{"domain": bare(i.get("target")), "referring_domains": i.get("referring_domains"), "referring_main_domains": i.get("referring_main_domains")} for i in (res.get("bulk") or {}).get("items") or []]
-    ideas, seen = [], {norm_kw(k["keyword"]) for k in ranked}
-    for key in [k for k in res if k.startswith("sugg")] + ["ideas"]:
-        for it in (res.get(key) or {}).get("items") or []:
-            row = keyword_row(it) | {"source": "suggestion" if key.startswith("sugg") else "idea"}
-            if row["keyword"] and norm_kw(row["keyword"]) not in seen:
-                seen.add(norm_kw(row["keyword"]))
-                ideas.append(row)
+    seen = {norm_kw(k["keyword"]) for k in ranked}
+    ideas = seed_rows(res, seen)
     for i, r in enumerate(rivals[:2]):
         for it in (res.get(f"gap{i}") or {}).get("items") or []:
             row = keyword_row(it) | {"source": f"gap vs {r}", "rival_position": ((it.get("first_domain_serp_element") or {}).get("rank_group"))}
