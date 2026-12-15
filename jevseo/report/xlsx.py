@@ -293,7 +293,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         wcm = wb.create_sheet("Competitors")
         rd = {r["domain"]: r.get("referring_domains") for r in x.get("referring_domains") or []}
         rows = [[c["domain"], c.get("shared_keywords"), round(c["avg_position"], 1) if c.get("avg_position") is not None else None, c.get("keywords"), round(c["etv"]) if c.get("etv") is not None else None, rd.get(c["domain"])] for c in x.get("competitors_all") or []]
-        rows.insert(0, [d["site"]["domain"] + " (this site)", None, None, (x.get("overview") or {}).get("count"), round((x.get("overview") or {}).get("etv") or 0), rd.get(d["site"]["domain"])])
+        rows.insert(0, [d["site"]["domain"] + " (this site)", None, None, (x.get("overview") or {}).get("count"), round(etv) if (etv := (x.get("overview") or {}).get("etv")) is not None else None, rd.get(d["site"]["domain"])])
         table(wcm, ["Domain", "Shared keywords", "Avg position", "Ranking keywords", "Est. visits (ETV)", "Referring domains"], rows, [34, 14, 12, 16, 16, 16])
         ws2 = wb.create_sheet("SERPs")
         rows = [[s2["keyword"], s2["own_position"], "yes" if s2["ai_overview"] else "no", "yes" if s2["ai_overview_cites_site"] else "no", ", ".join(s2["ai_overview_domains"]), ", ".join(s2["features"]), "\n".join(f"{t['position']}. {t['domain']}" for t in s2["top"])] for s2 in x.get("serps") or []]
