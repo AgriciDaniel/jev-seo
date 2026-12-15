@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Found by a `--full` audit of a site that DataForSEO has no rankings for:
+
+- Fixed: the PDF crashed in `--full` mode when DataForSEO returned no visibility overview. The PDF, Markdown and workbook now show n/a, and the workbook no longer writes 0 estimated visits for an unmeasured site.
+- The scorecard says search visibility was not assessed because DataForSEO has no ranking data, instead of asking for `--full` on a run that used it.
+- 40 offline tests.
+
 ## 0.1.1 (2026-09-22)
 
 Found by a clean-machine test (fresh clone, empty home folder, no keys):

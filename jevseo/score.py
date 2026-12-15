@@ -288,6 +288,9 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
         notes["performance"] = "Crawl observations only: PageSpeed Insights unavailable"
     if dfs and dfs.get("available") and dfs.get("overview") is not None:
         notes["visibility"] = "DataForSEO rankings, keywords and backlinks, filtered by Jev relevance"
+    elif dfs and dfs.get("available"):
+        cats["visibility"] = None
+        notes["visibility"] = "Not assessed: DataForSEO has no ranking data for this site in this market"
     else:
         cats["visibility"] = None
         notes["visibility"] = "Not assessed: run with --full (DataForSEO)"
