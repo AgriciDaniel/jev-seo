@@ -26,7 +26,7 @@ def secret(name: str) -> str | None:
     for path in key_files():
         if not path.is_file():
             continue
-        for line in path.read_text(errors="ignore").splitlines():
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
             line = line.strip()
             if line.startswith("export "):
                 line = line[7:]
