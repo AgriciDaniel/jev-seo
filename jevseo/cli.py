@@ -250,20 +250,52 @@ def run(args) -> None:
     render(args)
 
 
+REQUIRED = ["requests", "bs4", "lxml", "matplotlib", "jinja2", "weasyprint", "openpyxl"]
+
+
+def install_hint(missing: list[str]) -> str:
+    """One command that fixes missing packages for the Python that is running, or creates the .venv bin/jevseo looks for."""
+    from jevseo.env import REPO
+
+    python = f'"{sys.executable}"'
+    steps = f'{python} -m pip install -r "{REPO / "requirements.txt"}"'
+    if sys.prefix == sys.base_prefix:
+        inner = REPO / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        steps = f'{python} -m venv "{REPO / ".venv"}" && "{inner}" -m pip install -r "{REPO / "requirements.txt"}"'
+    return f"Missing or broken: {', '.join(missing)}. Install with:\n  {steps}\nWeasyPrint also needs the Pango system library; see the README."
+
+
+def require_packages() -> None:
+    from importlib import util
+
+    missing = [mod for mod in REQUIRED if util.find_spec(mod) is None]
+    if missing:
+        raise SystemExit(install_hint(missing))
+
+
 def doctor(_args) -> None:
+    """Report dependencies and credentials. Exits 1 when a required part is missing."""
     from jevseo.env import secret
 
     report = {"version": VERSION, "python": sys.version.split()[0]}
-    for mod in ["requests", "bs4", "lxml", "matplotlib", "jinja2", "weasyprint", "openpyxl", "playwright"]:
+    missing = []
+    for mod in REQUIRED + ["playwright"]:
         try:
             __import__(mod)
             report[mod] = "ok"
         except ImportError as err:
             report[mod] = f"missing ({err.name})"
+        except OSError as err:  # WeasyPrint raises this when Pango is not installed
+            report[mod] = f"broken ({str(err).splitlines()[0][:160]})"
+        if report[mod] != "ok" and mod in REQUIRED:
+            missing.append(mod)
     report["TYPESAFE_API_KEY"] = "present" if secret("TYPESAFE_API_KEY") else "missing: Jev judgments will be skipped"
     report["PAGESPEED_API_KEY"] = "present" if secret("PAGESPEED_API_KEY") else "missing: PageSpeed runs unkeyed and may be rate limited"
     report["DATAFORSEO"] = "present (needed only for --full)" if secret("DATAFORSEO_USERNAME") and secret("DATAFORSEO_PASSWORD") else "missing: --full mode unavailable"
     print(json.dumps(report, indent=1))
+    if missing:
+        print(install_hint(missing), file=sys.stderr)
+        raise SystemExit(1)
 
 
 def main(argv=None) -> None:
@@ -305,4 +337,6 @@ def main(argv=None) -> None:
     p = sub.add_parser("doctor")
     p.set_defaults(func=doctor)
     args = ap.parse_args(argv)
+    if args.func is not doctor:
+        require_packages()
     args.func(args)

@@ -68,9 +68,11 @@ cd jev-seo
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env                           # add TYPESAFE_API_KEY (optional keys are listed inside)
-bin/jevseo doctor                              # dependencies and keys, never prints values
+bin/jevseo doctor                              # dependencies and keys, never prints values; exit 1 if a required part is missing
 bin/jevseo run https://example.com             # audit and render with an automatic summary
 ```
+
+`bin/jevseo` uses this `.venv` by itself, so Claude Code and new shells need no activation.
 
 Optional: `pip install playwright && playwright install chromium` renders pages whose content only appears after JavaScript runs; without it those pages are audited from their raw HTML. `pdftoppm` (poppler) is only used by the Claude Code skill to look at rendered pages.
 
