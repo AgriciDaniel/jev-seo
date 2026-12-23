@@ -309,7 +309,7 @@
   {% elif c == 'performance' %}
   {{ chart('lighthouse', 'Lighthouse lab scores for the homepage (one synthetic load each)') }}
   {% if field %}<h3>Core Web Vitals, real Chrome users (75th percentile{% if not home_mobile.field_url %}, whole origin{% endif %})</h3>{{ chart('cwv') }}{% else %}<p class="muted">No Chrome UX Report field data for this site: it has too little traffic to be measured.</p>{% endif %}
-  {% if home_mobile and home_mobile.opportunities %}<h3>Largest lab opportunities (mobile homepage)</h3><table>{% for o in home_mobile.opportunities %}<tr><td>{{ o.title }}</td><td class="num">{{ o.savings_ms }} ms</td></tr>{% endfor %}</table>{% endif %}
+  {% if lab_savings %}<h3>Largest lab opportunities (mobile homepage)</h3><table>{% for title, saving in lab_savings %}<tr><td>{{ title }}</td><td class="num">{{ saving }}</td></tr>{% endfor %}</table>{% endif %}
   {% endif %}
   <h3>Actions</h3>
   {% for a in findings_by_cat[c] %}{{ finding(a) }}{% endfor %}

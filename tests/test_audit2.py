@@ -472,5 +472,61 @@ class RobotsRuleTests(unittest.TestCase):
         self.assertEqual(len(out["blocked_by_robots"]), 1)
 
 
+def lighthouse(**audits):
+    return {"lighthouseResult": {"lighthouseVersion": "13.9.1", "categories": {"performance": {"score": 0.4}}, "audits": audits}}
+
+
+class LighthouseTests(unittest.TestCase):
+    """Lighthouse 13 replaced most audits of type `opportunity` with insights: tables with metricSavings."""
+
+    ANSWER = lighthouse(**{
+        "image-delivery-insight": {"title": "Improve image delivery", "score": 0, "metricSavings": {"FCP": 0, "LCP": 1200}, "details": {"type": "table"}},
+        "render-blocking-insight": {"title": "Render-blocking requests", "score": 0, "metricSavings": {"FCP": 900, "LCP": 850}, "details": {"type": "table"}},
+        "cls-culprits-insight": {"title": "Layout shift culprits", "score": 0, "metricSavings": {"CLS": 0.21}, "details": {"type": "list"}},
+        "unused-javascript": {"title": "Reduce unused JavaScript", "score": 0, "metricSavings": {"FCP": 0, "LCP": 300}, "details": {"type": "opportunity", "overallSavingsMs": 300}},
+        "use-cache-insight": {"title": "Use efficient cache lifetimes", "score": 0.5, "metricSavings": {"FCP": 0, "LCP": 40}, "details": {"type": "table"}},
+        "document-latency-insight": {"title": "Document request latency", "score": 1, "metricSavings": {"FCP": 0, "LCP": 0}, "details": {"type": "checklist"}},
+        "old-only": {"title": "From Lighthouse 12", "details": {"type": "opportunity", "overallSavingsMs": 450}},
+        "metric": {"title": "Largest Contentful Paint", "numericValue": 4000},
+    })
+
+    def run_one(self):
+        class Resp:
+            status_code = 200
+
+            def json(self):
+                return LighthouseTests.ANSWER
+
+        with mock.patch.object(psi.requests, "get", return_value=Resp()):
+            return psi.run_one("https://example.org/", "mobile", None)
+
+    def test_insights_are_read(self):
+        got = [(o["title"], o["savings"]) for o in self.run_one()["opportunities"]]
+        self.assertEqual(got, [
+            ("Improve image delivery", {"LCP": 1200}), ("Render-blocking requests", {"FCP": 900, "LCP": 850}), ("From Lighthouse 12", {"load": 450}),
+            ("Reduce unused JavaScript", {"LCP": 300}), ("Layout shift culprits", {"CLS": 0.21}),
+        ])
+
+    def test_reports_and_digest_show_them(self):
+        from jevseo.report import build
+
+        run = self.run_one()
+        site = base.crawl_fixture()
+        data = audit_data(site, {"runs": [run]})
+        self.assertIn("Improve image delivery (LCP 1200 ms)", cli.digest(data))
+        run["opportunities"].append({"id": "x", "title": "Saved by version 0.1.1", "savings_ms": 700})
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
+        (tmp / "narrative.json").write_text(json.dumps({"executive_summary": ["Images could save 1200 ms, not 777 ms."], "strengths": [], "risks": [], "plan": []}), encoding="utf-8")
+        out = build(tmp, ["pdf", "md"], log=lambda *_: None)
+        for text in (out["md"].read_text(encoding="utf-8"), (tmp / "report.html").read_text(encoding="utf-8")):
+            for expected in ("FCP 900 ms, LCP 850 ms", "CLS 0.21", "700 ms"):
+                self.assertIn(expected, text)
+        from jevseo.report import load_narrative
+
+        self.assertEqual(load_narrative(tmp, data)["unverified_numbers"], ["777"])
+
+
 if __name__ == "__main__":
     unittest.main()

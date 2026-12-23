@@ -149,6 +149,9 @@ def write_md(vm: dict, path: Path) -> Path:
         if c == "performance":
             add(img(vm, "lighthouse", "Lighthouse scores"))
             add(img(vm, "cwv", "Core Web Vitals field data"))
+            if vm["lab_savings"]:
+                add("| Largest lab opportunities (mobile homepage) | Estimated saving |\n|---|---|")
+                add("\n".join(f"| {cell(title)} | {saving} |" for title, saving in vm["lab_savings"]) + "\n")
         for a in acts:
             tags = [a["priority"], a["severity"], a["by"]]
             if a["needs_review"]:

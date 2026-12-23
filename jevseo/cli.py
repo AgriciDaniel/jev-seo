@@ -163,6 +163,7 @@ def perf_findings(perf: dict | None) -> list[dict]:
 def digest(d: dict) -> str:
     """Compact, evidence-only brief for the lead agent writing the narrative."""
     from jevseo import checks
+    from jevseo.psi import savings_text
 
     s, j = d["scores"], d["jev"]
     pages = [p for p in d["pages"] if p.get("kind") == "page" and p.get("status") == 200]
@@ -205,6 +206,8 @@ def digest(d: dict) -> str:
             level = "URL-level" if r.get("field_url") else "origin-level" if r.get("field_origin") else "no field data"
             metrics = "; ".join(f"{m} {v['p75']}{v['unit']} {v['rating']}" for m, v in f.get("metrics", {}).items()) or "none"
             lines.append(f"- PSI {r['strategy']} {r['url']}: scores {r['scores']}; field ({level}) {metrics}")
+            if r["strategy"] == "mobile" and r.get("opportunities"):
+                lines.append("  Largest estimated lab savings: " + "; ".join(f"{o['title']} ({savings_text(o)})" for o in r["opportunities"][:5]))
     x = d.get("dataforseo")
     if x and x.get("available"):
         ov = x.get("overview") or {}

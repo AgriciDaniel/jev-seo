@@ -93,6 +93,7 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
     walk({k: v for k, v in (data["jev"].get("ledger") or {}).items() if k != "errors"})
     for r in (data.get("performance") or {}).get("runs", []):
         walk([r.get("scores"), [m["p75"] for f in (r.get("field_url"), r.get("field_origin")) if f for m in f["metrics"].values()]])
+        walk([o.get("savings") or o.get("savings_ms") for o in r.get("opportunities") or []])
     walk([[p.get("word_count"), p.get("inlinks"), p.get("depth")] for p in data["pages"]])
     walk([data["site"]["sitemaps"]["total_urls"], data["site"]["requests"], len(data["site"]["robots"]["ai_bots"]), data["site"]["probes"]["not_found_status"], data["site"]["probes"]["host_variant"]["status"]])
     home = next((p for p in data["pages"] if p.get("url") == data["site"]["final_url"]), {})
@@ -300,6 +301,7 @@ def view_model(d: dict, folder: Path) -> dict:
 
     robots = site["robots"]
     from jevseo.checks import robots_unreachable, unrendered_note
+    from jevseo.psi import savings_text
 
     robots_text = f"could not be read ({robots['status'] or 'no answer'})" if robots_unreachable(robots) else "found" if robots["present"] else "missing"
     return {
@@ -336,6 +338,7 @@ def view_model(d: dict, folder: Path) -> dict:
         "perf_errors": [r for r in perf.get("runs", []) if "error" in r],
         "field": field,
         "home_mobile": home_mobile,
+        "lab_savings": [(o["title"], savings_text(o)) for o in (home_mobile or {}).get("opportunities") or []],
         "ai_bots": robots["ai_bots"],
         "search_bots": robots["search_bots"],
         "findings_by_cat": {c: [a for a in acts if a["category"] == c] for c in s["category_names"]},

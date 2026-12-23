@@ -39,6 +39,23 @@ def _field(block: dict | None) -> dict | None:
     return {"overall": block.get("overall_category"), "metrics": out}
 
 
+def savings(audit: dict) -> dict:
+    """Estimated gain per metric. Lighthouse 13 insights carry metricSavings (CLS as a score, the rest in ms);
+    older audits had one overallSavingsMs. Gains under 100 ms, or 0.05 for CLS, are left out."""
+    gains = {m: round(v, 2) if m == "CLS" else round(v) for m, v in (audit.get("metricSavings") or {}).items()
+             if isinstance(v, (int, float)) and v >= (0.05 if m == "CLS" else 100)}
+    if not gains and not audit.get("metricSavings"):
+        old = (audit.get("details") or {}).get("overallSavingsMs") or 0
+        gains = {"load": round(old)} if old >= 100 else {}
+    return gains
+
+
+def savings_text(o: dict) -> str:
+    if "savings" not in o:
+        return f"{o['savings_ms']} ms"  # saved by version 0.1.1 and older
+    return ", ".join(f"{m} {v}" + ("" if m == "CLS" else " ms") for m, v in o["savings"].items())
+
+
 def run_one(url: str, strategy: str, key: str | None) -> dict:
     params = [("url", url), ("strategy", strategy)] + [("category", c) for c in CATEGORIES]
     if key:
@@ -52,14 +69,9 @@ def run_one(url: str, strategy: str, key: str | None) -> dict:
     data = r.json()
     lh = data.get("lighthouseResult", {})
     audits = lh.get("audits", {})
-    opportunities = sorted(
-        (
-            {"id": k, "title": a.get("title"), "savings_ms": round(a.get("details", {}).get("overallSavingsMs") or 0)}
-            for k, a in audits.items()
-            if a.get("details", {}).get("type") == "opportunity" and (a.get("details", {}).get("overallSavingsMs") or 0) > 100
-        ),
-        key=lambda o: -o["savings_ms"],
-    )[:8]
+    opportunities = [{"id": k, "title": a.get("title"), "savings": savings(a)} for k, a in audits.items() if savings(a)]
+    opportunities.sort(key=lambda o: -max(o["savings"].values()))  # milliseconds first, layout shift last
+    opportunities = opportunities[:8]
     return {
         "url": url,
         "strategy": strategy,
