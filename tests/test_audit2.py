@@ -1588,5 +1588,27 @@ class NotReadTests(unittest.TestCase):
             self.assertNotIn("Not read", text, name)
 
 
+class HomepageNotHtmlTests(unittest.TestCase):
+    """The homepage answers 200 with JSON, a PDF or plain text."""
+
+    def run_command(self, home):
+        site = LocalSite(self, lambda path: home if path == "/" else html("A page title here") if path == "/a" else (404, {"content-type": "text/plain"}, ""))
+        site_map = lambda path: (200, {"content-type": "application/xml"}, f"<urlset><url><loc>{site.url}</loc></url><url><loc>{site.url}a</loc></url></urlset>")  # noqa: E731
+        respond = site.respond
+        site.respond = lambda path: site_map(path) if path == "/sitemap.xml" else respond(path)
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            cli.main(["run", site.url, "--no-jev", "--no-psi", "--render", "never", "--out", tmp])
+            return {p.name: p.read_text(encoding="utf-8") for p in Path(tmp).iterdir() if p.suffix in (".md", ".html", ".json")} | {p.name: "" for p in Path(tmp).iterdir() if p.suffix in (".pdf", ".xlsx")}
+
+    def test_run_finishes_and_says_why(self):
+        for ctype, body in (("application/json", "{}"), ("text/plain", "hello"), ("application/pdf", "%PDF-1.4")):
+            with self.subTest(ctype):
+                files = self.run_command((200, {"content-type": ctype}, body))
+                self.assertLessEqual({"audit.json", "digest.md", "report.md", "report.html", "report.pdf", "report.xlsx"}, set(files))
+                for name in ("digest.md", "report.md", "report.html"):
+                    self.assertIn("the homepage could not be read (not an HTML page)", files[name], name)
+                self.assertIn("HTML pages: 1.", files["digest.md"])
+
+
 if __name__ == "__main__":
     unittest.main()

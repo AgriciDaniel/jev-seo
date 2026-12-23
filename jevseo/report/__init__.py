@@ -111,7 +111,7 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
     for a in (data["jev"].get("keywords") or {}).values():
         if a:
             walk([a["relevance"]["value"], a["relevance"].get("confidence")])
-    known.update({float(len(data["actions"])), float(len(data["pages"])), float(sum(1 for p in data["pages"] if p.get("kind") == "page" and p.get("status") == 200))})
+    known.update({float(len(data["actions"])), float(len(data["pages"])), float(len(checks.html_pages(data)))})
     loose = set()
     for k in known:
         for scale in (1, 100, 0.001):
@@ -190,7 +190,7 @@ def probe_text(probes: dict) -> dict[str, str]:
 def view_model(d: dict, folder: Path) -> dict:
     site = d["site"]
     domain = site["domain"]
-    pages = [p for p in d["pages"] if p.get("kind") == "page" and p.get("status") == 200 and "word_count" in p]
+    pages = checks.html_pages(d)
     jp = d["jev"].get("pages") or {}
     acts = d["actions"]
     for a in acts:

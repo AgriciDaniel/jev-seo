@@ -172,7 +172,7 @@ def digest(d: dict) -> str:
     from jevseo.score import grade_text
 
     s, j = d["scores"], d["jev"]
-    pages = [p for p in d["pages"] if p.get("kind") == "page" and p.get("status") == 200]
+    pages = checks.html_pages(d)
     lines = [
         f"# Digest: {d['site']['domain']}",
         f"Audited {d['run']['finished_at']}. Pages fetched: {len(d['pages'])}; HTML pages: {len(pages)}.",
