@@ -15,7 +15,6 @@ import socket
 import string
 import threading
 import time
-import urllib.robotparser
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -26,6 +25,7 @@ from lxml import etree
 
 from jevseo import USER_AGENT
 from jevseo.parse import host_key, normalize_url, parse_page
+from jevseo.robots import Robots
 
 TIMEOUT = 20
 SKIP_EXT = re.compile(r"\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|gz|mp4|mp3|webm|woff2?|ttf|css|js|xml|json|txt|md|markdown|docx?|xlsx?|pptx?)$", re.I)
@@ -113,8 +113,7 @@ def read_robots(fetcher: Fetcher, origin: str) -> dict:
     url = origin + "/robots.txt"
     r = fetcher.get(url)
     body = r.text if r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") else ""
-    parser = urllib.robotparser.RobotFileParser()
-    parser.parse(body.splitlines())
+    parser = Robots(body)
     sitemaps = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", body)
     probe = origin + "/"
     return {
@@ -123,7 +122,7 @@ def read_robots(fetcher: Fetcher, origin: str) -> dict:
         "present": bool(body),
         "bytes": len(body.encode()),
         "sitemaps": sitemaps,
-        "crawl_delay": parser.crawl_delay(USER_AGENT.split("/")[0]) or parser.crawl_delay("*"),
+        "crawl_delay": parser.crawl_delay(USER_AGENT),
         "disallow_all": not parser.can_fetch("*", probe) if body else False,
         "search_bots": {b: parser.can_fetch(b, probe) for b in SEARCH_BOTS},
         "ai_bots": {b: parser.can_fetch(b, probe) for b in AI_BOTS},

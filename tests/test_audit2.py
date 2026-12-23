@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -405,6 +406,70 @@ class NetworkErrorTests(unittest.TestCase):
             out = site.crawl(max_pages=1)
         status = {k.rsplit("/", 1)[1]: v for k, v in out["link_status"].items()}
         self.assertEqual((status["a"], status["b"]), (200, 200), "the GET after a failed HEAD still answers")
+
+
+class RobotsRuleTests(unittest.TestCase):
+    """RFC 9309 and Google's examples. Python 3.12 and older read none of the wildcard rules correctly."""
+
+    CASES = [  # rules for "*", path, allowed
+        ("Disallow: /*?sort=", "/a?sort=1", False),
+        ("Disallow: /private/\nAllow: /private/ok", "/private/ok", True),
+        ("Disallow: /*.pdf$", "/a.pdf", False),
+        ("Disallow: /*.pdf$", "/a.pdf?x=1", True),
+        ("Disallow: /\nAllow: /$", "/", True),
+        ("Disallow: /\nAllow: /$", "/a", False),
+        ("Allow: /p\nDisallow: /", "/page", True),
+        ("Allow: /folder\nDisallow: /folder", "/folder/page", True),
+        ("Allow: /page\nDisallow: /*.htm", "/page.htm", False),
+        ("Disallow: /fish", "/Fish", True),
+        ("Disallow: /fish*.php", "/fishheads/catfish.php?parameters", False),
+        ("Disallow: /a*b*c$", "/a-c-b-c", False),
+        ("Disallow: /a*bc$", "/abc", False),
+        ("Disallow: /ab*b$", "/ab", True),
+        ("Disallow: /caf\u00e9", "/caf%C3%A9/menu", False),
+        ("Disallow: /caf%c3%a9", "/caf%C3%A9/menu", False),
+        ("Disallow:", "/anything", True),
+        ("Disallow: /x # comment", "/x", False),
+        ("Disallow: /robots.txt\nDisallow: /", "/robots.txt", True),
+    ]
+
+    def parse(self, text):
+        from jevseo.robots import Robots
+
+        return Robots(text)
+
+    def test_paths(self):
+        for rules, path, allowed in self.CASES:
+            with self.subTest(rules=rules, path=path):
+                self.assertEqual(self.parse(f"User-agent: *\n{rules}\n").can_fetch("Googlebot", "https://e.com" + path), allowed)
+
+    def test_groups(self):
+        r = self.parse("\ufeffUser-agent: a\nSitemap: https://e.com/s.xml\nUser-agent: B/1.2\nDisallow: /both\n\nuser-agent: *\ndisallow: /star\ncrawl-delay: 2.5\n\nUser-agent: a\nDisallow: /more\n")
+        self.assertFalse(r.can_fetch("A", "https://e.com/both"))
+        self.assertFalse(r.can_fetch("b/9 (test)", "https://e.com/both"))
+        self.assertFalse(r.can_fetch("a", "https://e.com/more"), "groups for one agent are merged")
+        self.assertTrue(r.can_fetch("a", "https://e.com/star"), "a named group replaces the * group")
+        self.assertFalse(r.can_fetch("other", "https://e.com/star"))
+        self.assertEqual((r.crawl_delay("other"), r.crawl_delay("a")), (2.5, None))
+        self.assertTrue(self.parse("Disallow: /\n").can_fetch("a", "https://e.com/x"), "rules before any user-agent count for nobody")
+
+    def test_many_wildcards_stay_fast(self):
+        r = self.parse("User-agent: *\nDisallow: /" + "*a" * 2000 + "$\n")
+        start = time.monotonic()
+        self.assertTrue(r.can_fetch("x", "https://e.com/" + "a" * 1900 + "b"))
+        self.assertLess(time.monotonic() - start, 1)
+
+    def test_the_crawler_skips_what_a_wildcard_forbids(self):
+        def respond(path):
+            if path == "/robots.txt":
+                return 200, {"content-type": "text/plain"}, "User-agent: *\nDisallow: /*?sort=\n"
+            return html("Home page title here", "word " * 200 + '<a href="/list?sort=1">s</a><a href="/ok">o</a>')
+
+        site = LocalSite(self, respond)
+        out = site.crawl()
+        self.assertNotIn("/list?sort=1", site.hits)
+        self.assertIn("/ok", site.hits)
+        self.assertEqual(len(out["blocked_by_robots"]), 1)
 
 
 if __name__ == "__main__":
