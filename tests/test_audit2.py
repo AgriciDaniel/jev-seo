@@ -149,10 +149,30 @@ class EncodingTests(unittest.TestCase):
     def test_env_file(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
-        (tmp / "keys.env").write_text("# cl\u00e9s\nJEVSEO_TEST_VALUE=\u00e9t\u00e9\n", encoding="utf-8-sig")
         code = "import os, sys; os.environ['JEVSEO_ENV_FILE'] = sys.argv[1]; from jevseo.env import secret; print(ascii(secret('JEVSEO_TEST_VALUE')))"
-        out = self.run_without_utf8_default(code, str(tmp / "keys.env"))
-        self.assertEqual(out.stdout.strip(), ascii("\u00e9t\u00e9"), out.stderr[-600:])
+        for first_line in ("# cl\u00e9s\n", ""):  # with a byte order mark in front of the comment, or of the key itself
+            (tmp / "keys.env").write_text(first_line + "JEVSEO_TEST_VALUE=\u00e9t\u00e9\n", encoding="utf-8-sig")
+            out = self.run_without_utf8_default(code, str(tmp / "keys.env"))
+            self.assertEqual(out.stdout.strip(), ascii("\u00e9t\u00e9"), out.stderr[-600:])
+
+    def test_the_audit_command_from_start_to_reports(self):
+        """The real command on a local site, with DataForSEO data reused from an earlier folder. Nothing is paid or remote."""
+        words = "Caf\u00e9 \u65e5\u672c\u8a9e title"
+        site = LocalSite(self, lambda path: html(words) if path == "/" else (404, {}, ""))
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        earlier = {"site": {"domain": "localhost"}, "run": {"finished_at": "2026-12-01T00:00:00+00:00"}, "dataforseo": base.dfs_fixture()}
+        earlier["dataforseo"]["ranked"][0]["keyword"] = words
+        (tmp / "audit.json").write_text(json.dumps(earlier, ensure_ascii=False), encoding="utf-8")
+        code = "import sys; from jevseo import cli, crawl; crawl.public_host = lambda host: True; cli.main(['run', sys.argv[1], '--no-jev', '--no-psi', '--render', 'never', '--full', '--reuse-dfs', sys.argv[2], '--out', sys.argv[3]])"
+        out = self.run_without_utf8_default(code, site.url, str(tmp), str(tmp / "new"))
+        self.assertEqual(out.returncode, 0, out.stderr[-800:])
+        data = json.loads((tmp / "new" / "audit.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["dataforseo"]["ranked"][0]["keyword"], words)
+        self.assertEqual((data["pages"][0]["title"], data["scores"]["partial"] != []), (words, True))
+        self.assertIn(words, (tmp / "new" / "digest.md").read_text(encoding="utf-8"))
+        for name in ("report.pdf", "report.xlsx", "report.md"):
+            self.assertGreater((tmp / "new" / name).stat().st_size, 1000, name)
 
 
 class LocalSite:
@@ -433,6 +453,7 @@ class RobotsRuleTests(unittest.TestCase):
         ("Disallow:", "/anything", True),
         ("Disallow: /x # comment", "/x", False),
         ("Disallow: /robots.txt\nDisallow: /", "/robots.txt", True),
+        ("Disallow: /folder\nAllow: /folder", "/folder/page", True),
     ]
 
     def parse(self, text):
@@ -460,6 +481,15 @@ class RobotsRuleTests(unittest.TestCase):
         start = time.monotonic()
         self.assertTrue(r.can_fetch("x", "https://e.com/" + "a" * 1900 + "b"))
         self.assertLess(time.monotonic() - start, 1)
+
+    def test_only_the_first_500_kib_count(self):
+        filler = "# " + "x" * (500 * 1024)
+        self.assertFalse(self.parse(f"User-agent: *\nDisallow: /x\n{filler}\n").can_fetch("a", "https://e.com/x"))
+        self.assertTrue(self.parse(f"User-agent: *\n{filler}\nDisallow: /x\n").can_fetch("a", "https://e.com/x"))
+
+    def test_the_crawler_takes_the_delay_for_everyone(self):
+        out = LocalSite(self, lambda path: (200, {"content-type": "text/plain"}, "User-agent: *\nCrawl-delay: 0.01\n") if path == "/robots.txt" else html("Home page title here")).crawl()
+        self.assertEqual(out["robots"]["crawl_delay"], 0.01)
 
     def test_the_crawler_skips_what_a_wildcard_forbids(self):
         def respond(path):
@@ -700,6 +730,13 @@ class FinalSlashTests(unittest.TestCase):
     def test_broken_canonical_is_found_in_either_spelling(self):
         with mock.patch.dict(self.PAGES, {"/news": '<a href="/gone">Gone</a>'}), mock.patch.dict(self.CANONICAL, {"/news": "/gone/"}):
             out = LocalSite(self, self.respond).crawl()
+        found = {f["id"]: f for f in checks.run_checks(out)}
+        self.assertEqual([self.path(u) for u in found["canonical_broken"]["urls"]], ["/news"])
+
+    def test_canonical_to_a_redirect_is_found_in_either_spelling(self):
+        old = {"/old": (301, {"location": "/about/"}, "")}
+        with mock.patch.dict(self.PAGES, {"/news": '<a href="/old">Old</a>'}), mock.patch.dict(self.CANONICAL, {"/news": "/old/"}):
+            out = LocalSite(self, lambda path: old.get(path) or self.respond(path)).crawl()
         found = {f["id"]: f for f in checks.run_checks(out)}
         self.assertEqual([self.path(u) for u in found["canonical_broken"]["urls"]], ["/news"])
 
@@ -1104,9 +1141,13 @@ class TwoSpellingsTests(unittest.TestCase):
         self.assertNotIn("/about/", site.hits)
         self.assertEqual(pages["/about"]["status"], 200)
         self.assertNotIn("broken_internal_links", found)
+        site, pages, _, _ = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about/": ""}, robots="User-agent: *\nDisallow: /about/\n")
+        self.assertNotIn("/about/", site.hits, "not even when the open spelling fails")
+        self.assertEqual(pages["/about"]["status"], 404)
 
     def test_healthy_site_with_a_slash_redirect_has_no_finding(self):
-        _, pages, status, found = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about": (301, {"location": "/about/"}, ""), "/about/": ""})
+        site, pages, status, found = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about": (301, {"location": "/about/"}, ""), "/about/": ""})
+        self.assertEqual(site.hits.count("/about"), 1, "a spelling that was seen redirecting is not checked again")
         self.assertEqual(set(status), {"/", "/about/"})
         self.assertFalse({"broken_internal_links", "http_errors", "links_to_redirects"} & set(found))
 
@@ -1139,6 +1180,99 @@ class ClosedByRobotsTests(unittest.TestCase):
             self.assertNotRegex(text, r"(?i)blocked site (is )?cap", name)
             self.assertIn("closed to search engines", " ".join(text.split()), name)
         self.assertIn("robots.txt closes the whole site", " ".join(texts["references/method.md"].split()))
+
+
+class ReportNotesTests(unittest.TestCase):
+    """Notes that only one format showed in a test before, checked in all of them."""
+
+    def texts(self, data):
+        from jevseo.report import build
+        from openpyxl import load_workbook
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
+        out = build(tmp, ["pdf", "xlsx", "md"], log=lambda *_: None)
+        cells = " ".join(str(c) for ws in load_workbook(out["xlsx"]) for row in ws.iter_rows(values_only=True) for c in row if c is not None)
+        return {"md": out["md"].read_text(encoding="utf-8"), "html": (tmp / "report.html").read_text(encoding="utf-8"), "xlsx": cells}
+
+    def test_unreadable_robots_and_unrendered_pages(self):
+        site = base.crawl_fixture()
+        site["robots"] |= {"status": 503, "present": False}
+        site["render"] |= {"unrendered": 2, "reason": "the browser did not start"}
+        for name, text in self.texts(audit_data(site)).items():
+            self.assertIn("could not be read (503)", text, name)
+            self.assertIn("2 pages needed JavaScript rendering and did not get it", text, name)
+
+    def test_robots_without_any_answer_is_a_high_finding(self):
+        site = base.crawl_fixture()
+        site["robots"] |= {"status": None, "present": False}
+        found = {f["id"]: f for f in checks.run_checks(site)}["robots_missing"]
+        self.assertEqual((found["severity"], found["evidence"]), ("high", "robots.txt returned no answer"))
+
+    def test_digest_and_mentions_sheet_never_say_none(self):
+        data = audit_data(base.crawl_fixture())
+        parts = {"overview": None, "backlinks": None, "ranked": [{"keyword": "kw", "position": None, "volume": None, "url": "https://example.org/"}],
+                 "mentions": {"total": None, "items": [{"platform": "google", "model": "m", "question": "q", "ai_search_volume": 1, "sources": []}]}}
+        data["dataforseo"] = base.dfs_fixture() | parts
+        text = cli.digest(data)
+        part = text[text.index("Ranking keywords: "):text.index("AI answer mentions")] + text[text.index("AI answer mentions"):].split("\n")[0]
+        self.assertNotIn("None", part)
+        self.assertIn("mentions of the domain (LLM Mentions): n/a total", part)
+        self.assertIn("LLM Mentions: n/a.", self.texts(data)["xlsx"])
+
+    def test_unreadable_site_has_no_llms_txt_note(self):
+        site = LocalSite(self, lambda path: (403, {"content-type": "text/html"}, "denied")).crawl()
+        self.assertNotIn("llms_txt_missing", {f["id"] for f in checks.run_checks(site)})
+
+    def test_lab_savings_may_be_quoted_in_the_narrative(self):
+        from jevseo.report import unverified_numbers
+
+        run = {"url": "x", "strategy": "mobile", "scores": {}, "field_url": None, "field_origin": None, "lab": {}, "opportunities": [{"id": "i", "title": "Images", "savings": {"LCP": 1237}}]}
+        self.assertEqual(unverified_numbers("Images could save 1237 ms, not 7771 ms.", audit_data(base.crawl_fixture(), {"runs": [run]})), ["7771"])
+
+
+class SlashDetailTests(unittest.TestCase):
+    crawl, path = TwoSpellingsTests.crawl, staticmethod(TwoSpellingsTests.path)
+
+    def test_hreflang_self_reference_with_a_final_slash(self):
+        def head(href):
+            return f'<link rel="alternate" hreflang="en" href="{href}"><link rel="alternate" hreflang="de" href="/de/">'
+
+        table = {"/": '<a href="/about/">a</a><a href="/other/">o</a>', "/about/": html("About us title", head=head("/about/")), "/other/": html("Other page title", head=head("/wrong/"))}
+        found = self.crawl(table)[3]
+        self.assertEqual([self.path(u) for u in found["hreflang_issues"]["urls"]], ["/other/"])
+
+    def test_link_check_uses_the_address_as_written(self):
+        site, _, status, _ = self.crawl({"/": '<a href="/deep/">d</a>', "/deep/": ""}, max_pages=1)
+        self.assertIn("/deep/", site.hits)
+        self.assertNotIn("/deep", site.hits)
+        self.assertEqual(status["/deep/"], 200)
+
+    def test_inlinks_through_a_redirect_reach_the_page(self):
+        _, pages, _, _ = self.crawl({"/": '<a href="/old">o</a>', "/old": (301, {"location": "/about/"}, ""), "/about/": ""})
+        self.assertEqual((pages["/about/"]["inlinks"], pages["/about/"]["inlink_anchors"]), (1, ["o"]))
+
+    def test_sitemap_and_blocked_lists_use_the_real_address(self):
+        site = LocalSite(self, lambda path: {
+            "/robots.txt": (200, {"content-type": "text/plain"}, "User-agent: *\nDisallow: /private/\n"),
+            "/sitemap.xml": (200, {"content-type": "application/xml"}, f"<urlset><url><loc>{site.url}about</loc></url></urlset>"),
+            "/about": (301, {"location": "/about/"}, ""),
+            "/about/": html("About us title"),
+        }.get(path) or html("Home page title here", "word " * 200 + '<a href="/private/">p</a>'))
+        out = site.crawl()
+        self.assertEqual([self.path(u) for u in out["sitemaps"]["urls"]], ["/about/"])
+        self.assertEqual([self.path(u) for u in out["blocked_by_robots"]], ["/private/"])
+
+    def test_the_funnel_counts_indexable_pages_like_the_rules_do(self):
+        from jevseo.report import view_model
+
+        site = LocalSite(self, lambda path: (404, {}, "") if path == "/robots.txt" else html(f"Title of page {path}", "word " * 200 + '<a href="/about/">a</a>', f'<link rel="canonical" href="{path}">')).crawl()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with mock.patch("jevseo.report.charts.funnel") as funnel:
+            view_model(audit_data(site), tmp)
+        self.assertEqual(dict(funnel.call_args[0][1])["Indexable"], 2)
 
 
 if __name__ == "__main__":
