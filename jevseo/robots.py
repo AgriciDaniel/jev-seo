@@ -15,6 +15,18 @@ from requests.utils import requote_uri
 MAX_CHARS = 500 * 1024  # Google ignores what comes after 500 KiB
 
 
+def not_utf8(content: bytes) -> str | None:
+    """RFC 9309 wants UTF-8. "wide" is UTF-16 or UTF-32, where no line reads as a rule; "bytes" is a file with
+    some wrong bytes, where the other lines still count. The real encoding is not guessed."""
+    if content.startswith((b"\xff\xfe", b"\xfe\xff", b"\0\0\xfe\xff")) or content.count(b"\0") > len(content) / 4:
+        return "wide"
+    try:
+        content.decode("utf-8")
+    except UnicodeDecodeError:
+        return "bytes"
+    return None
+
+
 def token(agent: str) -> str:
     """'Googlebot/2.1 (+x)' and 'googlebot*' are both googlebot."""
     agent = agent.strip()

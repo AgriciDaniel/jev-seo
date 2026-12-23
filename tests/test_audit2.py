@@ -187,7 +187,7 @@ class LocalSite:
                 site.hits.append(self.path)
                 site.gets += [self.path] if self.command == "GET" else []
                 status, headers, body = respond(self.path)
-                data = body.encode("utf-8")
+                data = body if isinstance(body, bytes) else body.encode("utf-8")
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v)
@@ -1002,6 +1002,57 @@ class RobotsFileEncodingTests(unittest.TestCase):
     def test_sitemap_on_the_first_line_after_a_byte_order_mark(self):
         _, out = self.crawl("\ufeffSitemap: https://example.org/s.xml\n", "text/plain")
         self.assertEqual(out["robots"]["sitemaps"], ["https://example.org/s.xml"])
+
+
+class RobotsNotUtf8Tests(unittest.TestCase):
+    """RFC 9309 wants UTF-8. The encoding is not guessed, but the owner is told that the rules probably do not count."""
+
+    CLOSED = "User-agent: *\nDisallow: /\n"
+    WIDE = {"utf-16 le": b"\xff\xfe" + CLOSED.encode("utf-16-le"), "utf-16 be": b"\xfe\xff" + CLOSED.encode("utf-16-be"), "utf-32 le": b"\xff\xfe\0\0" + CLOSED.encode("utf-32-le"),
+            "utf-32 be": b"\0\0\xfe\xff" + CLOSED.encode("utf-32-be"), "utf-16 without a mark": CLOSED.encode("utf-16-le")}
+
+    def crawl(self, content):
+        return LocalSite(self, lambda path: (200, {"content-type": "text/plain"}, content) if path == "/robots.txt" else html("Home page title here")).crawl()
+
+    def finding(self, out):
+        return {f["id"]: f for f in checks.run_checks(out)}.get("robots_missing")
+
+    def test_utf_16_and_utf_32_are_a_high_finding(self):
+        for name, content in self.WIDE.items():
+            with self.subTest(name):
+                out = self.crawl(content)
+                self.assertTrue(out["robots"]["present"])
+                self.assertFalse(out["robots"]["disallow_all"], "no rules, and no guess")
+                found = self.finding(out)
+                self.assertEqual((found["severity"], found["title"]), ("high", "robots.txt is not saved as UTF-8"))
+                self.assertIn("UTF-16 or UTF-32", found["evidence"])
+                self.assertIn("likely ignore", found["fix"])
+                self.assertIn("robots-txt-spec", found["source"])
+
+    def test_single_wrong_bytes_are_a_medium_finding_and_other_rules_count(self):
+        out = self.crawl("User-agent: *\nDisallow: /caf\u00e9\nDisallow: /closed/\nUser-agent: Googlebot\nDisallow: /\n".encode("latin-1"))
+        found = self.finding(out)
+        self.assertEqual((found["severity"], found["title"]), ("medium", "robots.txt is not saved as UTF-8"))
+        self.assertFalse(out["robots"]["search_bots"]["Googlebot"])
+
+    def test_good_files_have_no_finding(self):
+        for content in (self.CLOSED.encode(), b"\xef\xbb\xbf" + self.CLOSED.encode(), "User-agent: *\nDisallow: /caf\u00e9\n".encode(), b"User-agent: *\nDisallow: /a\0\n"):
+            with self.subTest(content):
+                self.assertIsNone(self.finding(self.crawl(content)))
+
+    def test_no_format_shows_an_open_policy(self):
+        data = audit_data(self.crawl(self.WIDE["utf-16 le"]))
+        texts = ReportNotesTests.texts(self, data)
+        for name, text in texts.items():
+            self.assertIn("found, but not saved as UTF-8", text, name)
+        self.assertIn("| Googlebot | unknown |", texts["md"])
+        self.assertNotIn("allowed |", texts["md"])
+        self.assertNotIn("Googlebot allowed", texts["html"])
+        self.assertNotIn('class="bot yes"><b>\u2713</b> Googlebot', texts["html"])
+        self.assertNotRegex(texts["xlsx"], r"bot: \S+ allowed")
+        line = next(l for l in cli.digest(data).splitlines() if l.startswith("Robots:"))
+        self.assertIn("not saved as UTF-8", line)
+        self.assertNotIn("True", line)
 
 
 class RobotsRedirectTests(unittest.TestCase):

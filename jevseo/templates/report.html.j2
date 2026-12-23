@@ -288,7 +288,7 @@
     <div>{{ chart('depth', 'Click depth from the homepage') }}</div>
   </div>
   <table class="facts avoid">
-    <tr><td>robots.txt</td><td><span class="{{ 'ok' if site.robots.present else 'bad' }}">{{ robots_text }}</span>{% if not robots_text.startswith('could') %} · Googlebot {{ 'allowed' if search_bots.Googlebot else 'blocked' }} · Bingbot {{ 'allowed' if search_bots.Bingbot else 'blocked' }}{% endif %}</td></tr>
+    <tr><td>robots.txt</td><td><span class="{{ 'ok' if robots_text == 'found' else 'bad' }}">{{ robots_text }}</span> · Googlebot {{ bot_access.Googlebot }}, Bingbot {{ bot_access.Bingbot }}</td></tr>
     <tr><td>XML sitemap</td><td>{{ site.sitemaps.total_urls }} URLs in {{ site.sitemaps.files | length }} file(s)</td></tr>
     <tr><td>HTTPS</td><td>{{ 'yes' if site.https else 'no' }} · HTTP redirects to HTTPS: {{ 'yes' if site.probes.http_to_https else 'no' }}</td></tr>
     <tr><td>Missing page status</td><td>{{ site.probes.not_found_status }}{% if site.probes.not_found_status == 404 %} <span class="ok">correct</span>{% endif %}</td></tr>
@@ -303,8 +303,8 @@
   {% elif c == 'ai' %}
   <h3>Who may crawl the site (robots.txt, checked for {{ (search_bots | length) + (ai_bots | length) }} user agents)</h3>
   <div class="bots avoid">
-    {% for bot, ok in search_bots.items() %}<span class="bot {{ 'yes' if ok else 'no' }}"><b>{{ '✓' if ok else '✕' }}</b> {{ bot }}<small>search</small></span>{% endfor %}
-    {% for bot, ok in ai_bots.items() %}<span class="bot {{ 'yes' if ok else 'no' }}"><b>{{ '✓' if ok else '✕' }}</b> {{ bot }}<small>AI</small></span>{% endfor %}
+    {% for bot in search_bots %}{% set access = bot_access[bot] %}<span class="bot {{ {'allowed': 'yes', 'blocked': 'no'}.get(access, 'na') }}"><b>{{ {'allowed': '✓', 'blocked': '✕'}.get(access, '?') }}</b> {{ bot }}<small>search</small></span>{% endfor %}
+    {% for bot in ai_bots %}{% set access = bot_access[bot] %}<span class="bot {{ {'allowed': 'yes', 'blocked': 'no'}.get(access, 'na') }}"><b>{{ {'allowed': '✓', 'blocked': '✕'}.get(access, '?') }}</b> {{ bot }}<small>AI</small></span>{% endfor %}
     <span class="bot {{ 'yes' if site.probes.llms_txt else 'na' }}"><b>{{ '✓' if site.probes.llms_txt else '-' }}</b> llms.txt<small>optional</small></span>
   </div>
   {% elif c == 'performance' %}

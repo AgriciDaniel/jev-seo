@@ -54,6 +54,9 @@ homepage URL
   included. Three exceptions: the homepage is requested once before the
   file is known, the site checks (404 page, llms.txt, sitemap) use fixed
   addresses, and scripts on a page opened in the browser are not checked.
+- A robots.txt in UTF-16 or UTF-32 is reported and counts as a file
+  without rules. Its encoding is not guessed, so its pages are read, and the
+  bot table says "unknown".
 - When robots.txt answers with a server error, the audit reports it as a
   high finding and still reads the pages it was asked to read.
 - `/about` and `/about/` count as one page. It is requested and shown the

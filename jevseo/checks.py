@@ -171,6 +171,20 @@ def robots_unreachable(robots: dict) -> bool:
     return st is None or st == 429 or st >= 500
 
 
+def robots_state(robots: dict) -> str:
+    if robots_unreachable(robots):
+        return f"could not be read ({robots['status'] or 'no answer'})"
+    if not robots["present"]:
+        return "missing"
+    return {"wide": "found, but not saved as UTF-8, so its rules are likely ignored", "bytes": "found, but some of it is not UTF-8"}.get(robots.get("not_utf8"), "found")
+
+
+def robots_access(robots: dict) -> dict[str, str]:
+    """What each checked agent may do. Unknown when the rules could not be read, which is not the same as open."""
+    unknown = robots_unreachable(robots) or robots.get("not_utf8") == "wide"
+    return {b: "unknown" if unknown else "allowed" if ok else "blocked" for b, ok in (robots["search_bots"] | robots["ai_bots"]).items()}
+
+
 def answers(pages: list[dict]) -> str:
     return ", ".join(sorted({f"HTTP {p['status']}" if p.get("status") else p.get("error") or "no answer" for p in pages})) or "no answer"
 
@@ -223,6 +237,10 @@ def run_checks(crawl: dict) -> list[dict]:
                            fix="Make robots.txt answer with HTTP 200, or 404 if there is none. While it answers with a server error, a 429 or not at all, Google stops crawling the site or falls back to an old copy.") | {"source": SRC["robots_spec"]})
     elif not robots["present"]:
         out.append(finding("robots_missing", [robots["url"]], f"robots.txt returned {robots['status']}"))
+    elif robots.get("not_utf8"):
+        wide = robots["not_utf8"] == "wide"
+        out.append(finding("robots_missing", [robots["url"]], "The file is saved as UTF-16 or UTF-32" if wide else "The file contains bytes that are not UTF-8", severity="high" if wide else "medium", title="robots.txt is not saved as UTF-8",
+                           fix="Save robots.txt as plain UTF-8 text. " + ("Until then crawlers will likely ignore all its rules, so pages it should close are open." if wide else "Until then crawlers may ignore the lines with these bytes.")) | {"source": SRC["robots_spec"]})
     blocked = [b for b, ok in robots["search_bots"].items() if not ok]
     if robots["present"] and (robots["disallow_all"] or blocked):
         out.append(finding("robots_blocks_site", [robots["url"]], f"Blocked at /: {', '.join(blocked) or 'all user agents'}"))

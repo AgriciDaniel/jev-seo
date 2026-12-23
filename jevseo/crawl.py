@@ -25,7 +25,7 @@ from lxml import etree
 
 from jevseo import USER_AGENT
 from jevseo.parse import clean_url, host_key, normalize_url, parse_page
-from jevseo.robots import Robots
+from jevseo.robots import Robots, not_utf8
 
 TIMEOUT = 20
 SKIP_EXT = re.compile(r"\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|gz|mp4|mp3|webm|woff2?|ttf|css|js|xml|json|txt|md|markdown|docx?|xlsx?|pptx?)$", re.I)
@@ -122,15 +122,18 @@ def read_robots(fetcher: Fetcher, origin: str) -> dict:
     url = origin + "/robots.txt"
     r = fetcher.get(url)
     # RFC 9309: the file is UTF-8. requests would fall back to Latin-1 for text/plain, and a byte order mark would hide the first line.
-    body = r.content.decode("utf-8-sig", "replace") if r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") else ""
+    content = r.content if r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") else b""
+    problem = not_utf8(content)
+    body = "" if problem == "wide" else content.decode("utf-8-sig", "replace")
     parser = Robots(body)
     sitemaps = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", body)
     probe = origin + "/"
     return {
         "url": url,
         "status": r.status_code if r is not None else None,
-        "present": bool(body),
-        "bytes": len(body.encode()),
+        "present": bool(body) or problem == "wide",
+        "bytes": len(content),
+        "not_utf8": problem,
         "sitemaps": sitemaps,
         "crawl_delay": parser.crawl_delay(USER_AGENT),
         "disallow_all": not parser.can_fetch("*", probe) if body else False,

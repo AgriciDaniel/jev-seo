@@ -310,14 +310,14 @@ def view_model(d: dict, folder: Path) -> dict:
             site_cards.append(card)
 
     robots = site["robots"]
-    from jevseo.checks import good_to_know, robots_unreachable, unrendered_note
+    from jevseo.checks import good_to_know, unrendered_note
     from jevseo.psi import savings_text
     from jevseo.score import grade_text
 
-    robots_text = f"could not be read ({robots['status'] or 'no answer'})" if robots_unreachable(robots) else "found" if robots["present"] else "missing"
     return {
         "d": d,
-        "robots_text": robots_text,
+        "robots_text": checks.robots_state(robots),
+        "bot_access": checks.robots_access(robots),
         "actions_note": ACTIONS_NOTE,
         "grade_text": grade_text(s),
         "good_to_know": good_to_know(d["findings"]),

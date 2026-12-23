@@ -169,11 +169,11 @@ def write_md(vm: dict, path: Path) -> Path:
             add("")
 
     add("## Robots access\n")
-    if vm["robots_text"].startswith("could"):
-        add(f"robots.txt {vm['robots_text']}, so the table shows only that no rule was seen.\n")
+    if vm["robots_text"] != "found":
+        add(f"robots.txt {vm['robots_text']}.\n")
     add("| User agent | Access |\n|---|---|")
-    for b, ok in {**vm["search_bots"], **vm["ai_bots"]}.items():
-        add(f"| {b} | {'allowed' if ok else 'blocked'} |")
+    for b, access in vm["bot_access"].items():
+        add(f"| {b} | {access} |")
     add("")
 
     add("## Page inventory\n")

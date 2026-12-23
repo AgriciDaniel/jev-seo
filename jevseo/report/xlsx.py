@@ -243,7 +243,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         ["Pages not rendered", vm["render_note"] or "none"],
         ["Requests made", site["requests"]],
         ["Page cap reached", "yes" if site["limits"]["hit_page_cap"] else "no"],
-    ] + [[f"Search bot: {b}", "allowed" if ok else "blocked"] for b, ok in site["robots"]["search_bots"].items()] + [[f"AI bot: {b}", "allowed" if ok else "blocked"] for b, ok in site["robots"]["ai_bots"].items()]
+    ] + [[f"Search bot: {b}", vm["bot_access"][b]] for b in site["robots"]["search_bots"]] + [[f"AI bot: {b}", vm["bot_access"][b]] for b in site["robots"]["ai_bots"]]
     facts += [[f"Good to know: {f['title']}", f"{f['evidence']}. {f['fix']}"] for f in vm["good_to_know"]]
     table(wt, ["Check", "Value"], facts, [34, 90])
 

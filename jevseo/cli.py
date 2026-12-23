@@ -197,7 +197,9 @@ def digest(d: dict) -> str:
         rel = lambda u: (urlparse(u).path or "/") if urlparse(u).netloc == site_host else urlparse(u).netloc + (urlparse(u).path or "/")  # noqa: E731
         lines.append("  URLs: " + ", ".join(rel(u) for u in a["urls"][:8]) + (f" +{a['count'] - 8} more" if a["count"] > 8 else ""))
     robots = d["site"]["robots"]
-    lines.append(f"\nRobots: search bots {robots['search_bots']}; AI bots checked ({len(robots['ai_bots'])}): {robots['ai_bots']}")
+    access = checks.robots_access(robots)
+    lines.append(f"\nRobots: robots.txt {checks.robots_state(robots)}; search bots: {', '.join(f'{b} {access[b]}' for b in robots['search_bots'])}; "
+                 f"AI bots checked ({len(robots['ai_bots'])}): {', '.join(f'{b} {access[b]}' for b in robots['ai_bots'])}")
     notes = checks.good_to_know(d["findings"])
     if notes:
         lines.append("\n## Good to know (no action, no deduction)")
