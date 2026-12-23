@@ -1,7 +1,52 @@
-requests
-beautifulsoup4
-lxml
-matplotlib
-jinja2
-weasyprint
-openpyxl
+# Exact versions for Python 3.10 and up on every platform. pyproject.toml names the direct dependencies.
+# Update: uv pip compile pyproject.toml --universal --python-version 3.10 --upgrade --no-header --no-annotate
+# then keep these three comment lines, run the tests on the oldest and newest Python, and commit.
+beautifulsoup4==4.15.0
+brotli==1.2.1 ; platform_python_implementation == 'CPython'
+brotlicffi==1.2.1.0 ; platform_python_implementation != 'CPython'
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+contourpy==1.3.2 ; python_full_version < '3.11'
+contourpy==1.3.3 ; python_full_version == '3.11.*'
+contourpy==1.4.0 ; python_full_version >= '3.12'
+cssselect2==0.10.1
+cycler==0.12.1
+et-xmlfile==2.0.0
+fonttools==4.65.0 ; python_full_version < '3.11'
+fonttools==4.69.1 ; python_full_version >= '3.11'
+idna==3.22
+jinja2==3.1.6
+kiwisolver==1.5.1
+lxml==6.2.1
+markupsafe==3.0.4
+matplotlib==3.10.9 ; python_full_version < '3.11'
+matplotlib==3.11.2 ; python_full_version >= '3.11'
+numpy==2.2.6 ; python_full_version < '3.11'
+numpy==2.4.6 ; python_full_version == '3.11.*'
+numpy==2.5.5 ; python_full_version >= '3.12'
+openpyxl==3.1.5
+packaging==26.4
+pillow==12.3.0 ; python_full_version < '3.11'
+pillow==13.0.0 ; python_full_version >= '3.11'
+pycparser==3.11 ; python_full_version < '3.11' and implementation_name != 'PyPy'
+pycparser==3.12 ; python_full_version >= '3.11' and implementation_name != 'PyPy'
+pydyf==0.12.1 ; python_full_version < '3.11'
+pydyf==0.13.0 ; python_full_version >= '3.11'
+pyparsing==3.3.4
+pyphen==0.18.1 ; python_full_version < '3.11'
+pyphen==0.19.0 ; python_full_version >= '3.11'
+python-dateutil==3.0.0 ; python_full_version < '3.11'
+python-dateutil==4.0.0 ; python_full_version >= '3.11'
+requests==2.34.2
+six==1.17.0 ; python_full_version < '3.11'
+soupsieve==2.10 ; python_full_version < '3.11.5'
+soupsieve==4.1.6 ; python_full_version >= '3.11.5'
+tinycss2==1.5.1
+tinyhtml5==2.1.0
+typing-extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+weasyprint==70.0
+webencodings==0.6.1
+zopfli==0.4.3

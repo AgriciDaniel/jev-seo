@@ -811,5 +811,44 @@ class SmallPointsTests(unittest.TestCase):
         self.assertNotIn("no\n  labelled evaluation set exists yet", text)
 
 
+class RepoHygieneTests(unittest.TestCase):
+    def read(self, name):
+        return (REPO / name).read_text(encoding="utf-8")
+
+    def test_requirements_are_exact_and_cover_the_package(self):
+        lines = [l for l in self.read("requirements.txt").splitlines() if l.strip() and not l.lstrip().startswith("#")]
+        for line in lines:
+            self.assertRegex(line, r"^[A-Za-z0-9_.-]+==[0-9][^ ]*( ; .+)?$")
+        pinned = {l.split("==")[0].lower() for l in lines}
+        wanted = re.search(r"^dependencies = \[(.+)\]$", self.read("pyproject.toml"), re.M)[1]
+        self.assertLessEqual({d.lower() for d in re.findall(r'"([^"]+)"', wanted)}, pinned)
+
+    def test_workflow_is_pinned_and_read_only(self):
+        text = self.read(".github/workflows/ci.yml")
+        uses = re.findall(r"uses: (\S+)(.*)", text)
+        self.assertEqual(len(uses), 4)
+        for action, comment in uses:
+            self.assertRegex(action, r"@[0-9a-f]{40}$")
+            self.assertRegex(comment, r"# v\d+\.\d+\.\d+")
+        self.assertRegex(text, r"(?m)^permissions:\n  contents: read$")
+        self.assertEqual(text.count("persist-credentials: false"), 2)
+
+    def test_every_fact_has_a_source_and_a_date(self):
+        rows = [l for l in self.read("references/facts.md").splitlines() if l.startswith("| ") and not l.startswith("| Fact ")]
+        self.assertGreater(len(rows), 10)
+        for row in rows:
+            fact, used, source, read_on = [c.strip() for c in row.strip("|").split(" | ")]
+            self.assertIn("https://", source, fact)
+            self.assertRegex(read_on, r"^20\d\d-\d\d-\d\d$", fact)
+            for name in re.findall(r"`(\w+\.py)`", used):
+                self.assertTrue((REPO / "jevseo" / name).is_file(), name)
+        self.assertIn("references/facts.md", self.read("SKILL.md"))
+
+    def test_contributing_covers_new_services(self):
+        text = self.read("CONTRIBUTING.md")
+        self.assertIn("new service", text)
+        self.assertIn("facts.md", text)
+
+
 if __name__ == "__main__":
     unittest.main()
