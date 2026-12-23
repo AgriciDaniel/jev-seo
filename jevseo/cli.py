@@ -207,6 +207,10 @@ def digest(d: dict) -> str:
     if notes:
         lines.append("\n## Good to know (no action, no deduction)")
         lines += [f"- {f['title']}: {f['evidence']}. {f['fix']}" for f in notes]
+    skipped = checks.not_checked_lines(d["site"] | {"pages": d["pages"]}, d["findings"])
+    if skipped:
+        lines.append("\n## Not checked, or only in part (never call these fine)")
+        lines += [f"- {titles}: {reason}" for titles, reason in skipped]
     lines.append("\n## No issue detected by rule")
     lines.append(", ".join(d["passed_rules"]))
     perf = d.get("performance") or {}

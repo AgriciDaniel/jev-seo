@@ -232,18 +232,19 @@ def write_xlsx(vm: dict, path: Path) -> Path:
     facts = [
         ["Final homepage URL", site["final_url"]],
         ["HTTPS", "yes" if site["https"] else "no"],
-        ["HTTP redirects to HTTPS", "yes" if site["probes"]["http_to_https"] else "no"],
+        ["HTTP redirects to HTTPS", vm["probe_text"]["https"]],
         ["Alternate host", f"{site['probes']['host_variant']['host']} -> status {site['probes']['host_variant']['status']}, redirects to preferred: {site['probes']['host_variant']['redirects_to_canonical_host']}"],
-        ["Nonexistent URL status", site["probes"]["not_found_status"]],
+        ["Nonexistent URL status", site["probes"]["not_found_status"] or vm["probe_text"]["missing"]],
         ["robots.txt", vm["robots_text"]],
         ["Sitemaps declared", ", ".join(site["robots"]["sitemaps"]) or "none"],
         ["Sitemap URLs", site["sitemaps"]["total_urls"]],
-        ["llms.txt", "present" if site["probes"]["llms_txt"] else "not found"],
+        ["llms.txt", vm["probe_text"]["llms_txt"]],
         ["Render mode", site["render"]["mode"]],
         ["Pages not rendered", vm["render_note"] or "none"],
         ["Requests made", site["requests"]],
         ["Page cap reached", "yes" if site["limits"]["hit_page_cap"] else "no"],
     ] + [[f"Search bot: {b}", vm["bot_access"][b]] for b in site["robots"]["search_bots"]] + [[f"AI bot: {b}", vm["bot_access"][b]] for b in site["robots"]["ai_bots"]]
+    facts += [["Not checked, or only in part", f"{titles}: {reason}"] for titles, reason in vm["not_checked"]]
     facts += [[f"Good to know: {f['title']}", f"{f['evidence']}. {f['fix']}"] for f in vm["good_to_know"]]
     table(wt, ["Check", "Value"], facts, [34, 90])
 

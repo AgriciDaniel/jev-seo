@@ -89,6 +89,7 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
     # Only citable facts count; per-page probabilities are too numerous to prove anything.
     sc = data["scores"]
     walk(sc.get("partial"))
+    walk([reason for _, reason in checks.not_checked_lines(data["site"] | {"pages": data["pages"]}, data["findings"])])
     walk([sc["overall"], list(sc["categories"].values()), sc["weights"]])
     walk([[a["impact"], a["count"], a["evidence"], a["title"]] for a in data["actions"]])
     for a in (data["jev"].get("site") or {}).values():
@@ -172,6 +173,16 @@ def auto_narrative(d: dict) -> dict:
         ],
         "author": "Automatic summary (no lead-agent narrative was written)",
         "automatic": True,
+    }
+
+
+def probe_text(probes: dict) -> dict[str, str]:
+    """The site probes in words. None means the check could not be made, which is not "no"."""
+    status = probes["not_found_status"]
+    return {
+        "https": "not checked" if probes["http_to_https"] is None else "yes" if probes["http_to_https"] else "no",
+        "missing": "not checked" if status is None else str(status),
+        "llms_txt": "not checked" if probes["llms_txt"] is None else "present" if probes["llms_txt"] else "not found",
     }
 
 
@@ -321,6 +332,8 @@ def view_model(d: dict, folder: Path) -> dict:
         "actions_note": ACTIONS_NOTE,
         "grade_text": grade_text(s),
         "good_to_know": good_to_know(d["findings"]),
+        "not_checked": checks.not_checked_lines(site | {"pages": d["pages"]}, d["findings"]),
+        "probe_text": probe_text(site["probes"]),
         "render_note": unrendered_note(site.get("render") or {}),
         "domain": domain,
         "site": site,

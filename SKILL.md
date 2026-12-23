@@ -67,8 +67,9 @@ free. `audit` and `run` crawl a site and spend credit, so they are not.
    0.01 USD), 3 pages on PageSpeed. Options are in the table below.
 4. **Read the digest, not the raw JSON.** Open `<out>/digest.md`. It lists
    scores, every action with ID, priority, impact, effort, evidence, Jev
-   review flags, what passed, PageSpeed and the Jev ledger. Open
-   `audit.json` only to check a specific fact.
+   review flags, what was not checked and why, what passed, PageSpeed and
+   the Jev ledger. Never call an area fine for a check listed as not
+   checked. Open `audit.json` only to check a specific fact.
    If it starts with `NO SCORE`, no page could be read (a bot wall, a
    login, robots.txt). Lead the report with that, call no area good, and
    do not try to get around the block. If the grade is `incomplete`, say

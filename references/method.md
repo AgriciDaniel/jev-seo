@@ -36,6 +36,8 @@ homepage URL
   every URL, or robots.txt closes the whole site, which is then the
   critical finding): grade "n/a", every area "not assessed", no rule listed as
   passed.
+- A check that could not be made, or only in part, is listed as "not checked"
+  with the reason in every format. It is never listed as passed.
 - Every page that was tried and not read makes the audit partial, with the
   number and the answers. Only 200, 404 and 410 count as an answer about the
   page; 202 and 405 are what some bot walls send. When the homepage is one

@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 
+import requests  # noqa: E402
 import test_jevseo as base  # noqa: E402
 from jevseo import checks, cli, crawl, dfs, jev, parse, psi, score  # noqa: E402,F401
 
@@ -1403,6 +1404,128 @@ class SlashDetailTests(unittest.TestCase):
         with mock.patch("jevseo.report.charts.funnel") as funnel:
             view_model(audit_data(site), tmp)
         self.assertEqual(dict(funnel.call_args[0][1])["Indexable"], 2)
+
+
+class NotCheckedTests(unittest.TestCase):
+    """A check that could not be made is "not checked" with the reason, never "no issue"."""
+
+    crawl, path = TwoSpellingsTests.crawl, staticmethod(TwoSpellingsTests.path)
+    HOME_RULES = {"no_structured_data", "hsts_missing", "security_headers", "favicon_missing"}
+
+    def states(self, out):
+        """Every rule is in exactly one place: a finding, not checked, or passed."""
+        found = checks.run_checks(out)
+        hit, skipped, passed = {f["id"] for f in found} & set(checks.RULES), checks.not_checked(out, found), checks.passed_rules(found, out)
+        self.assertEqual(len(hit) + len(skipped) + len(passed), len(set(hit) | set(skipped) | set(passed)), "a rule is in two places")
+        self.assertEqual(hit | set(skipped) | set(passed), set(checks.RULES), "a rule is nowhere")
+        return hit, skipped, passed
+
+    def test_missing_page_check_that_ends_at_a_closed_address(self):
+        site = LocalSite(self, lambda path: (200, {"content-type": "text/plain"}, "User-agent: *\nDisallow: /search\n") if path == "/robots.txt"
+                         else html("Home page title here") if path == "/" else (302, {"location": "/search?q=x"}, "") if not path.startswith("/search") else html("Search page title"))
+        out = site.crawl()
+        _, skipped, passed = self.states(out)
+        self.assertIn("closed by robots.txt", skipped["soft_404"])
+        self.assertNotIn("soft_404", passed)
+        self.assertNotIn("llms_txt_missing", passed, "the same redirect hides llms.txt")
+        self.assertIn("closed by robots.txt", skipped["llms_txt_missing"])
+
+    def test_missing_page_check_without_an_answer(self):
+        out = base.crawl_fixture()
+        out["probes"] |= {"not_found_status": None}
+        self.assertIn("no answer", self.states(out)[1]["soft_404"])
+
+    def test_https_check_that_stops_on_the_way(self):
+        """http://x to http://www.x to https://x, with the homepage closed by robots.txt."""
+        robots = "User-agent: *\nDisallow: /$\n"
+
+        def request(session, method, url, **kw):
+            r = requests.Response()
+            r.url, r.status_code, r._content, r._content_consumed = url, 200, b"", True
+            path = "/" + url.split("/", 3)[3]
+            if url in ("http://shop.example/", "http://www.shop.example/"):
+                r.status_code, r.headers["location"] = 301, "http://www.shop.example/" if "www" not in url else "https://shop.example/"
+            elif path == "/robots.txt":
+                r._content, r.headers["content-type"] = robots.encode(), "text/plain"
+            elif path == "/":
+                _, headers, body = html("Home page title here", "word " * 200)
+                r._content = body.encode()
+                r.headers.update(headers)
+            else:
+                r.status_code = 404
+            return r
+
+        with mock.patch.object(crawl.requests.Session, "request", request), mock.patch.object(crawl, "public_host", lambda host: True):
+            out = crawl.crawl("https://shop.example/", render_mode="never", log=lambda *_: None)
+        self.assertIsNone(out["probes"]["http_to_https"])
+        hit, skipped, passed = self.states(out)
+        self.assertNotIn("no_https", hit | set(passed))
+        self.assertIn("closed by robots.txt", skipped["no_https"])
+
+    def test_a_site_without_https_is_still_reported(self):
+        out = base.crawl_fixture() | {"https": False}
+        out["probes"] |= {"http_to_https": None}
+        found = {f["id"]: f for f in checks.run_checks(out)}["no_https"]
+        self.assertIn("HTTP redirects to HTTPS: not checked", found["evidence"])
+
+    def test_rules_about_a_homepage_that_was_not_read(self):
+        out = base.crawl_fixture()
+        home = next(p for p in out["pages"] if p["url"] == out["final_url"])
+        for key in [k for k in home if k not in ("url", "kind", "depth", "inlinks", "in_sitemap")]:
+            del home[key]
+        home["status"] = 403
+        _, skipped, _ = self.states(out)
+        for rule in self.HOME_RULES:
+            self.assertIn("the homepage could not be read (HTTP 403)", skipped[rule], rule)
+
+    def test_rules_that_need_a_sitemap_or_robots_rules(self):
+        out = self.crawl({"/": ""})[0].crawl()
+        _, skipped, _ = self.states(out)
+        for rule in ("not_in_sitemap", "sitemap_bad_urls", "orphan_pages"):
+            self.assertIn("no sitemap could be read", skipped[rule])
+        for change in ({"status": 503, "present": False}, {"not_utf8": "wide", "present": True}):
+            out = base.crawl_fixture()
+            out["robots"] |= change | {"search_bots": {"Googlebot": True, "Bingbot": True}, "ai_bots": {"GPTBot": True}, "disallow_all": False}
+            _, skipped, _ = self.states(out)
+            for rule in ("robots_blocks_site", "ai_bots_blocked"):
+                self.assertIn("robots.txt", skipped[rule])
+
+    def test_links_and_canonicals_without_an_answer(self):
+        out = self.crawl({"/": '<a href="/go">go</a><a href="/file.pdf">f</a>', "/go": (301, {"location": "/private/a"}, "")}, robots="User-agent: *\nDisallow: /private/\n")[0].crawl()
+        self.assertIn("2 link targets", self.states(out)[1]["broken_internal_links"])
+        out = self.crawl({"/": html("Home page title here", head='<link rel="canonical" href="https://other.example/x">')})[0].crawl()
+        self.assertIn("1 canonical target", self.states(out)[1]["canonical_broken"])
+
+    def test_empty_shells_are_not_checked_for_thin_content(self):
+        out = base.crawl_fixture()
+        for p in out["pages"]:
+            p |= {"unrendered": True} if p.get("kind") == "page" else {}
+        self.assertIn("JavaScript", self.states(out)[1]["thin_content"])
+
+    def test_a_dead_spelling_keeps_the_error_rule_out_of_the_passed_list(self):
+        site = self.crawl({"/": '<a href="/about/">a</a><a href="/about">b</a>', "/about/": ""})[0]
+        found = checks.run_checks(out := site.crawl())
+        self.assertNotIn("http_errors", checks.passed_rules(found, out))
+        self.assertIn("other spelling", checks.not_checked(out, found)["http_errors"])
+
+    def test_nothing_read_means_nothing_checked_on_pages(self):
+        out = LocalSite(self, lambda path: (403, {"content-type": "text/html"}, "no")).crawl()
+        hit, skipped, passed = self.states(out)
+        self.assertEqual(passed, [])
+        self.assertIn("title_missing", skipped)
+
+    def test_every_format_says_so(self):
+        out = base.crawl_fixture()
+        out["probes"] |= {"not_found_status": None, "closed": ["missing_page"], "http_to_https": None, "llms_txt": None}
+        data = audit_data(out)
+        texts = ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}
+        for name, text in texts.items():
+            self.assertIn("Not checked", text, name)
+            self.assertIn("Missing pages return HTTP 200 (soft 404)", text, name)
+            self.assertIn("closed by robots.txt", text, name)
+        for name in ("html", "xlsx", "md"):
+            self.assertNotRegex(texts[name], r"(?i)HTTP redirects to HTTPS:? (no|None)\b", name)
+        self.assertNotIn("soft_404", texts["digest"].split("## No issue detected")[1].split("\n")[1])
 
 
 if __name__ == "__main__":

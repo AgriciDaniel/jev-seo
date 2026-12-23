@@ -298,9 +298,6 @@ def run_checks(crawl: dict) -> list[dict]:
     no_canon = [p["url"] for p in pages if not p.get("canonical")]
     if no_canon:
         out.append(finding("canonical_missing", no_canon, f"{len(no_canon)} of {len(pages)} pages"))
-    def canon(p: dict) -> str:
-        return p.get("canonical_url") or p["canonical"]  # audits saved by 0.1.1 have only the short form
-
     elsewhere = [p for p in pages if p.get("canonical") and canon(p) != p["url"]]
     if elsewhere:
         out.append(finding("canonical_elsewhere", [p["url"] for p in elsewhere], "; ".join(f"{p['url']} -> {canon(p)}" for p in elsewhere[:5])))
@@ -325,8 +322,8 @@ def run_checks(crawl: dict) -> list[dict]:
     temp = [f"{label} answered {st}" for label, st in (("HTTP to HTTPS", probes.get("http_redirect_status")), (hv["host"], hv.get("redirect_status"))) if st in (302, 303, 307)]
     if temp:
         out.append(finding("host_temporary_redirect", [home], "; ".join(temp)))
-    if not crawl["https"] or not probes["http_to_https"]:
-        out.append(finding("no_https", [home], "Homepage over HTTPS: %s; HTTP redirects to HTTPS: %s" % (crawl["https"], probes["http_to_https"])))
+    if not crawl["https"] or probes["http_to_https"] is False:
+        out.append(finding("no_https", [home], "Homepage over HTTPS: %s; HTTP redirects to HTTPS: %s" % (crawl["https"], "not checked" if probes["http_to_https"] is None else probes["http_to_https"])))
     deep = [p["url"] for p in pages if 3 < p.get("depth", 0) < 99]
     if deep:
         out.append(finding("deep_pages", deep, f"{len(deep)} pages deeper than three clicks"))
@@ -443,7 +440,7 @@ def run_checks(crawl: dict) -> list[dict]:
     blocked_ai = [b for b, ok in robots["ai_bots"].items() if not ok]
     if blocked_ai:
         out.append(finding("ai_bots_blocked", [robots["url"]], "Blocked: " + ", ".join(blocked_ai), {"blocked": blocked_ai}))
-    if pages and not probes["llms_txt"]:  # a site that refuses every page refuses this file too
+    if pages and probes["llms_txt"] is False:  # a site that refuses every page refuses this file too
         out.append(finding("llms_txt_missing", [crawl["origin"] + "/llms.txt"], "No llms.txt at the site root"))
 
     # Security and trust
@@ -473,11 +470,76 @@ def run_checks(crawl: dict) -> list[dict]:
     return out
 
 
+def canon(p: dict) -> str:
+    return p.get("canonical_url") or p["canonical"]  # audits saved by 0.1.1 have only the short form
+
+
+def is_open(robots: dict) -> bool:
+    return "unknown" not in robots_access(robots).values()
+
+
+CLOSED = "the address used for this check leads to one closed by robots.txt"
+NO_ANSWER = "the address used for this check gave no answer"
+
+
+def not_checked(crawl: dict, findings: list[dict] = ()) -> dict[str, str]:
+    """Rules that could not be checked, with the reason. A rule is a finding, not checked, or passed: never silently passed."""
+    pages, probes, robots, status = html_pages(crawl), crawl["probes"], crawl["robots"], crawl["link_status"]
+    closed = probes.get("closed") or []
+    out = {}
+    if not pages:
+        out |= dict.fromkeys(RULES, unread_reason(crawl))
+    elif not any(p["url"] == crawl["final_url"] for p in pages):
+        out |= dict.fromkeys(("no_structured_data", "hsts_missing", "security_headers", "favicon_missing"), unread_pages(crawl)[0][0])
+    if probes["not_found_status"] is None:
+        out["soft_404"] = CLOSED if "missing_page" in closed else NO_ANSWER
+    if probes["http_to_https"] is None:
+        out["no_https"] = CLOSED
+    if "alternate_host" in closed and not probes["host_variant"]["redirects_to_canonical_host"]:
+        out["host_variant"] = CLOSED
+    if probes["llms_txt"] is None:
+        out["llms_txt_missing"] = CLOSED if "llms_txt" in closed else NO_ANSWER
+    if not is_open(robots):
+        out |= dict.fromkeys(("robots_blocks_site", "ai_bots_blocked"), f"robots.txt {robots_state(robots)}")
+    if all(f["error"] for f in crawl["sitemaps"]["files"]):
+        out |= dict.fromkeys(("not_in_sitemap", "sitemap_bad_urls", "orphan_pages"), "no sitemap could be read")
+    if pages:
+        by_key = {normalize_url(p["url"]) for p in crawl["pages"]}
+        known = by_key | {normalize_url(u) for u, st in status.items() if st != "blocked"}
+        links = {l["url"] for p in pages for l in p["links_internal"]}
+        unknown = sum(1 for u in links if status.get(u, "blocked") == "blocked")
+        if unknown:
+            out["broken_internal_links"] = f"{unknown} link target{'s were' if unknown != 1 else ' was'} not requested (files, addresses closed by robots.txt, or over the limit)"
+        targets = {canon(p) for p in pages if p.get("canonical") and canon(p) != p["url"] and normalize_url(canon(p)) not in known}
+        if targets:
+            out["canonical_broken"] = f"{len(targets)} canonical target{'s were' if len(targets) != 1 else ' was'} not requested"
+        if any(u not in {p["url"] for p in crawl["pages"]} and normalize_url(u) in by_key and (st is None or isinstance(st, int) and st >= 400) for u, st in status.items()):
+            out["http_errors"] = "a page that works fails under its other spelling, which is listed as a broken link or sitemap address"
+        shells = sum(1 for p in pages if p.get("unrendered"))
+        if shells:
+            out["thin_content"] = f"{shells} page{'s' if shells != 1 else ''} needed JavaScript and did not get it"
+        sample = crawl["external_status"]
+        total = max(crawl.get("external_total") or 0, len(sample))
+        unclear = total - sum(1 for st in sample.values() if isinstance(st, int) and st not in (401, 403, 429, 999))
+        if unclear:
+            out["broken_external_links"] = f"{unclear} of {total} outbound addresses were not requested or gave no clear answer"
+    hit = {f["id"] for f in findings}
+    return {r: out[r] for r in RULES if r in out and r not in hit}
+
+
+def not_checked_lines(crawl: dict, findings: list[dict]) -> list[tuple[str, str]]:
+    """(checks, reason), one line per reason. Used by every format."""
+    by_reason = defaultdict(list)
+    for rule, reason in not_checked(crawl, findings).items():
+        by_reason[reason].append(RULES[rule][2])
+    return [("; ".join(titles) if len(titles) <= 12 else f"{len(titles)} checks", reason) for reason, titles in by_reason.items()]
+
+
 def passed_rules(findings: list[dict], crawl: dict | None = None) -> list[str]:
     if crawl is not None and not html_pages(crawl):
         return []  # nothing was read, so nothing passed
-    hit = {f["id"] for f in findings}
-    return [r for r in RULES if r not in hit]
+    skip = {f["id"] for f in findings} | set(not_checked(crawl) if crawl is not None else ())
+    return [r for r in RULES if r not in skip]
 
 
 def generic_anchor(anchor: str) -> bool:

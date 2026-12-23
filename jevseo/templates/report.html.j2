@@ -290,8 +290,8 @@
   <table class="facts avoid">
     <tr><td>robots.txt</td><td><span class="{{ 'ok' if robots_text == 'found' else 'bad' }}">{{ robots_text }}</span> · Googlebot {{ bot_access.Googlebot }}, Bingbot {{ bot_access.Bingbot }}</td></tr>
     <tr><td>XML sitemap</td><td>{{ site.sitemaps.total_urls }} URLs in {{ site.sitemaps.files | length }} file(s)</td></tr>
-    <tr><td>HTTPS</td><td>{{ 'yes' if site.https else 'no' }} · HTTP redirects to HTTPS: {{ 'yes' if site.probes.http_to_https else 'no' }}</td></tr>
-    <tr><td>Missing page status</td><td>{{ site.probes.not_found_status }}{% if site.probes.not_found_status == 404 %} <span class="ok">correct</span>{% endif %}</td></tr>
+    <tr><td>HTTPS</td><td>{{ 'yes' if site.https else 'no' }} · HTTP redirects to HTTPS: {{ probe_text.https }}</td></tr>
+    <tr><td>Missing page status</td><td>{{ probe_text.missing }}{% if site.probes.not_found_status == 404 %} <span class="ok">correct</span>{% endif %}</td></tr>
     <tr><td>Rendering</td><td>{{ site.render.mode }}; homepage {{ 'was rendered with JavaScript' if site.render.homepage_rendered else 'was read as raw HTML' }}{% if render_note %} · <b>{{ render_note }}</b>{% endif %}</td></tr>
     <tr><td>Crawl limits</td><td>{{ site.limits.max_pages }} pages, depth {{ site.limits.max_depth }}{% if site.limits.hit_page_cap %} · <b>page cap reached: larger sites were sampled</b>{% endif %}</td></tr>
   </table>
@@ -305,7 +305,7 @@
   <div class="bots avoid">
     {% for bot in search_bots %}{% set access = bot_access[bot] %}<span class="bot {{ {'allowed': 'yes', 'blocked': 'no'}.get(access, 'na') }}"><b>{{ {'allowed': '✓', 'blocked': '✕'}.get(access, '?') }}</b> {{ bot }}<small>search</small></span>{% endfor %}
     {% for bot in ai_bots %}{% set access = bot_access[bot] %}<span class="bot {{ {'allowed': 'yes', 'blocked': 'no'}.get(access, 'na') }}"><b>{{ {'allowed': '✓', 'blocked': '✕'}.get(access, '?') }}</b> {{ bot }}<small>AI</small></span>{% endfor %}
-    <span class="bot {{ 'yes' if site.probes.llms_txt else 'na' }}"><b>{{ '✓' if site.probes.llms_txt else '-' }}</b> llms.txt<small>optional</small></span>
+    <span class="bot {{ 'yes' if site.probes.llms_txt else 'na' }}"><b>{{ '✓' if site.probes.llms_txt else '?' if site.probes.llms_txt is none else '-' }}</b> llms.txt<small>optional</small></span>
   </div>
   {% elif c == 'performance' %}
   {{ chart('lighthouse', 'Lighthouse lab scores for the homepage (one synthetic load each)') }}
@@ -326,6 +326,13 @@
     {% for p in pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ p.depth if p.depth != 99 else 'n/a' }}</td><td class="num">{{ p.words }}</td><td class="num">{{ p.inlinks }}</td><td>{{ (p.page_type or 'n/a') | replace('_', ' ') }}</td><td>{{ p.intent or 'n/a' }}</td><td class="num">{{ '%.2f' % p.importance if p.importance is not none else 'n/a' }}</td><td>{{ {'keep_or_improve': 'keep', 'merge_or_remove': 'merge or remove'}.get(p.action, (p.action or 'n/a') | replace('_', ' ')) }}</td></tr>{% endfor %}
   </table>
 </section>
+{% if not_checked %}
+<section class="section">
+  <div class="kicker">Appendix</div>
+  <h2>Not checked, or only in part</h2>
+  <table><tr><th>Check</th><th>Why</th></tr>{% for titles, reason in not_checked %}<tr><td>{{ titles }}</td><td>{{ reason }}</td></tr>{% endfor %}</table>
+</section>
+{% endif %}
 <section class="section">
   <div class="kicker">Appendix</div>
   <h2>Method, sources and limits</h2>
