@@ -240,6 +240,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         ["Sitemap URLs", site["sitemaps"]["total_urls"]],
         ["llms.txt", "present" if site["probes"]["llms_txt"] else "not found"],
         ["Render mode", site["render"]["mode"]],
+        ["Pages not rendered", vm["render_note"] or "none"],
         ["Requests made", site["requests"]],
         ["Page cap reached", "yes" if site["limits"]["hit_page_cap"] else "no"],
     ] + [[f"Search bot: {b}", "allowed" if ok else "blocked"] for b, ok in site["robots"]["search_bots"].items()] + [[f"AI bot: {b}", "allowed" if ok else "blocked"] for b, ok in site["robots"]["ai_bots"].items()]

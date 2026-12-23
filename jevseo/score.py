@@ -324,6 +324,9 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
     refused = [p for p in tried if p.get("status") in (None, 401, 403, 429) or p["status"] >= 500]
     if len(refused) > len(tried) / 2:
         partial.insert(0, f"{len(refused)} of {len(tried)} pages could not be read, so the score describes only the rest")
+    shells = sum(1 for p in pages if p.get("unrendered"))
+    if shells > n / 2:
+        partial.insert(0, f"{shells} of {n} pages need JavaScript and were read only as raw HTML")
     return {
         "partial": partial,
         "overall": overall,

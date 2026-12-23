@@ -281,5 +281,114 @@ class RobotsUnreachableTests(unittest.TestCase):
                 self.assertEqual(found["robots_missing"]["title"], "No robots.txt file")
 
 
+class FakePlaywright:
+    """Stands in for the playwright package. `behave(url)` returns HTML or raises."""
+
+    def __init__(self, behave, idle=True, launch_error=None):
+        self.behave, self.idle, self.launch_error, self.opened, self.closed = behave, idle, launch_error, [], 0
+
+    def modules(self):
+        import types
+
+        api = types.ModuleType("playwright.sync_api")
+        api.sync_playwright = lambda: self
+        return {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
+
+    # sync_playwright().start().chromium.launch().new_page() all answer with this object
+    def start(self):
+        return self
+
+    @property
+    def chromium(self):
+        return self
+
+    def launch(self):
+        if self.launch_error:
+            raise self.launch_error
+        return self
+
+    def new_page(self, **_):
+        return self
+
+    def goto(self, url, wait_until="load", timeout=0):
+        self.opened.append(url)
+        self.page = self.behave(url)
+        if wait_until == "networkidle" and not self.idle:
+            raise TimeoutError("page never went idle")
+
+    def wait_for_load_state(self, state, timeout=0):
+        if not self.idle:
+            raise TimeoutError("page never went idle")
+
+    def content(self):
+        return self.page
+
+    def close(self):
+        self.closed += 1
+
+    def stop(self):
+        pass
+
+
+class RenderingTests(unittest.TestCase):
+    """A site of JavaScript shells: raw HTML has no words, the browser sees 200."""
+
+    N = 30
+
+    def shells(self, **fake):
+        links = "".join(f'<a href="/p{i}">p{i}</a>' for i in range(1, self.N))
+        shell = "<html><head><title>Shell page title</title></head><body>%s<script></script><script></script><script></script></body></html>"
+        site = LocalSite(self, lambda path: (200, {"content-type": "text/html"}, shell % (links if path == "/" else "")) if path != "/robots.txt" else (404, {}, ""))
+        play = FakePlaywright(**({"behave": lambda url: html("Rendered page title", "word " * 200 + links)[2]} | fake))
+        with mock.patch.dict(sys.modules, play.modules()):
+            return site.crawl(render_mode="auto", max_pages=self.N), play
+
+    def test_one_failure_does_not_stop_rendering(self):
+        def behave(url):
+            if url.endswith("/p2"):
+                raise TimeoutError("this page hangs")
+            return html("Rendered page title", "word " * 200 + "".join(f'<a href="/p{i}">p{i}</a>' for i in range(1, self.N)))[2]
+
+        site, play = self.shells(behave=behave)
+        pages = {p["url"].rsplit("/", 1)[1]: p for p in checks.html_pages(site)}
+        self.assertEqual(len(pages), self.N)
+        self.assertEqual([k for k, p in pages.items() if not p["rendered"]], ["p2"])
+        self.assertTrue(pages["p2"]["unrendered"])
+        self.assertEqual((site["render"]["unrendered"], site["render"]["browser_available"]), (1, True))
+        self.assertEqual(play.closed, self.N + 1, "every page and the browser must be closed")
+
+    def test_page_that_never_goes_idle_is_still_read(self):
+        site, _ = self.shells(idle=False)
+        self.assertEqual(site["render"]["unrendered"], 0)
+        self.assertTrue(all(p["rendered"] for p in checks.html_pages(site)))
+
+    def test_missing_browser_is_shown_and_pages_are_not_called_thin(self):
+        site, _ = self.shells(launch_error=RuntimeError("Executable doesn't exist\nrun playwright install"))
+        self.assertEqual(site["render"]["unrendered"], self.N)
+        self.assertIn("Executable doesn't exist", site["render"]["reason"])
+        data = audit_data(site)
+        self.assertNotIn("thin_content", {f["id"] for f in data["findings"]})
+        self.assertTrue(any("JavaScript" in reason for reason in data["scores"]["partial"]))
+        self.assertIn(f"{self.N} pages needed JavaScript rendering and did not get it", cli.digest(data))
+        from jevseo.report import view_model
+        from jevseo.report.pdf import render_html
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.assertIn(f"{self.N} pages needed JavaScript rendering and did not get it", render_html(view_model(data, tmp)))
+
+    def test_rendering_stops_at_the_time_budget(self):
+        clock = [0.0]
+
+        def behave(url):
+            clock[0] += 30
+            raise TimeoutError("slow")
+
+        with mock.patch.object(crawl.time, "monotonic", lambda: clock[0]):
+            site, play = self.shells(behave=behave)
+        self.assertLessEqual(len(play.opened), 20)  # 600 seconds of budget, 30 per page
+        self.assertGreater(site["render"]["unrendered"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

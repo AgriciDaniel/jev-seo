@@ -74,7 +74,7 @@ bin/jevseo run https://example.com             # audit and render with an automa
 
 `bin/jevseo` uses this `.venv` by itself, so Claude Code and new shells need no activation.
 
-Optional: `pip install playwright && playwright install chromium` renders pages whose content only appears after JavaScript runs; without it those pages are audited from their raw HTML. `pdftoppm` (poppler) is only used by the Claude Code skill to look at rendered pages.
+Optional: `pip install playwright && playwright install chromium` renders pages whose content only appears after JavaScript runs; without it those pages are audited from their raw HTML and the report says how many. `pdftoppm` (poppler) is only used by the Claude Code skill to look at rendered pages.
 
 Reports land in `jev-seo-reports/<domain>-<stamp>/`. The offline tests need no keys and spend nothing:
 

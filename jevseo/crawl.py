@@ -182,23 +182,42 @@ class Renderer:
     def __init__(self):
         self._pw = self._browser = None
         self.available = None
+        self.reason = None  # why the browser could not start
 
-    def render(self, url: str) -> str | None:
-        try:
-            if self._browser is None:
+    def start(self) -> bool:
+        """Only a browser that cannot start ends rendering; one bad page does not."""
+        if self.available is None:
+            try:
                 from playwright.sync_api import sync_playwright
 
                 self._pw = sync_playwright().start()
                 self._browser = self._pw.chromium.launch()
                 self.available = True
-            page = self._browser.new_page(user_agent=USER_AGENT)
-            page.goto(url, wait_until="networkidle", timeout=30000)
-            html = page.content()
-            page.close()
-            return html
-        except Exception:  # noqa: BLE001  rendering is best effort; raw HTML remains the evidence
-            self.available = False
+            except Exception as err:  # noqa: BLE001  rendering is best effort; raw HTML remains the evidence
+                self.available = False
+                self.reason = f"{type(err).__name__}: {(str(err).splitlines() or [''])[0][:160]}"
+        return self.available
+
+    def render(self, url: str) -> str | None:
+        if not self.start():
             return None
+        page = None
+        try:
+            page = self._browser.new_page(user_agent=USER_AGENT)
+            page.goto(url, wait_until="load", timeout=30000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:  # noqa: BLE001  chat widgets and polling never go idle; the page itself is there
+                pass
+            return page.content()
+        except Exception:  # noqa: BLE001  this page stays as raw HTML and is listed as not rendered
+            return None
+        finally:
+            if page is not None:
+                try:
+                    page.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def close(self):
         try:
@@ -262,15 +281,22 @@ def needs_render(rec: dict) -> bool:
     return rec.get("status") == 200 and "raw_word_count" in rec and rec["raw_word_count"] < 60 and rec.get("script_count", 0) >= 3
 
 
-def rerender(rec: dict, renderer: Renderer, site_host: str) -> dict:
-    """Main-thread only: Playwright's sync objects are bound to their creating thread."""
-    html = renderer.render(rec["final_url"])
+def rerender(rec: dict, renderer: Renderer | None, site_host: str) -> dict:
+    """Main-thread only: Playwright's sync objects are bound to their creating thread.
+    A JavaScript shell that could not be rendered is marked, so its empty text is not taken for the page."""
+    html = renderer.render(rec["final_url"]) if renderer else None
     if not html:
-        return rec
+        return rec | {"unrendered": True} if needs_render(rec) else rec
     facts = parse_page(rec["final_url"], html, site_host)
     if facts["word_count"] <= rec.get("word_count", 0):
         return rec
     return rec | facts | {"rendered": True, "js_dependent": True}
+
+
+def render_reason(renderer: Renderer | None) -> str:
+    if renderer is None:
+        return "rendering was switched off"
+    return f"the browser did not start ({renderer.reason})" if renderer.available is False else "the page failed in the browser or the time budget ran out"
 
 
 def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int = 6, render_mode: str = "auto", time_budget: int = 600, log=print) -> dict:
@@ -350,8 +376,9 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                         queue.append(u)
                 continue
             results = list(pool.map(lambda u: fetch_page(fetcher, u, site), batch))
-            if renderer and renderer.available is not False:
-                results = [rerender(rec, renderer, site) if render_mode == "always" and rec.get("status") == 200 and "word_count" in rec or needs_render(rec) else rec for rec in results]
+            for i, rec in enumerate(results):
+                if needs_render(rec) or render_mode == "always" and rec.get("status") == 200 and "word_count" in rec:
+                    results[i] = rerender(rec, renderer if time.monotonic() < deadline else None, site)
             for rec in results:
                 u = rec["url"]
                 rec["depth"] = depth.get(u, 99)
@@ -427,6 +454,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         p["inlink_anchors"] = sorted(set(anchors.get(u, [])))[:15]
 
     home_rec = pages.get(final_home, {})
+    unrendered = sum(1 for p in pages.values() if p.get("unrendered"))
     return {
         "input_url": start_url,
         "start_url": start,
@@ -442,7 +470,8 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         "external_status": ext_status,
         "external_total": len(externals),
         "blocked_by_robots": blocked,
-        "render": {"mode": render_mode, "browser_available": renderer.available if renderer else None, "homepage_rendered": home_rec.get("rendered", False)},
+        "render": {"mode": render_mode, "browser_available": renderer.available if renderer else None, "homepage_rendered": home_rec.get("rendered", False),
+                   "unrendered": unrendered, "reason": render_reason(renderer) if unrendered else None},
         "requests": fetcher.requests,
         "limits": {"max_pages": max_pages, "max_depth": max_depth, "time_budget_s": time_budget, "hit_page_cap": hit_cap, "hit_time_budget": hit_time},
     }

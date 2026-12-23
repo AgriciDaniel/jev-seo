@@ -152,6 +152,14 @@ def html_pages(crawl: dict) -> list[dict]:
     return [p for p in crawl["pages"] if p.get("kind") == "page" and p.get("status") == 200 and "word_count" in p]
 
 
+def unrendered_note(render: dict) -> str | None:
+    """One sentence for every format. Audits saved before this field existed have nothing to say."""
+    n = render.get("unrendered") or 0
+    if not n:
+        return None
+    return f"{n} page{'s' if n != 1 else ''} needed JavaScript rendering and did not get it: {render.get('reason')}. Only the raw HTML was read, so findings about {'their' if n != 1 else 'its'} content may be wrong"
+
+
 def robots_unreachable(robots: dict) -> bool:
     """A 4xx robots.txt counts as "no file"; a 5xx, a 429 or no answer at all makes Google stop crawling."""
     st = robots["status"]
@@ -322,7 +330,7 @@ def run_checks(crawl: dict) -> list[dict]:
     miss = [p["url"] for p in pages if not p.get("viewport")]
     if miss:
         out.append(finding("viewport_missing", miss, f"{len(miss)} pages"))
-    thin = [p for p in ix if p["word_count"] < 150]
+    thin = [p for p in ix if p["word_count"] < 150 and not p.get("unrendered")]  # an unrendered shell is unknown, not thin
     if thin:
         out.append(finding("thin_content", [p["url"] for p in thin], "; ".join(f"{urlparse(p['url']).path or '/'}: {p['word_count']} words" for p in thin[:8]), {"word_counts": {p["url"]: p["word_count"] for p in thin}}))
     dup = {h: u for h, u in texts.items() if len(u) > 1}

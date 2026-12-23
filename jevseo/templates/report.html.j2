@@ -291,7 +291,7 @@
     <tr><td>XML sitemap</td><td>{{ site.sitemaps.total_urls }} URLs in {{ site.sitemaps.files | length }} file(s)</td></tr>
     <tr><td>HTTPS</td><td>{{ 'yes' if site.https else 'no' }} · HTTP redirects to HTTPS: {{ 'yes' if site.probes.http_to_https else 'no' }}</td></tr>
     <tr><td>Missing page status</td><td>{{ site.probes.not_found_status }}{% if site.probes.not_found_status == 404 %} <span class="ok">correct</span>{% endif %}</td></tr>
-    <tr><td>Rendering</td><td>{{ site.render.mode }}; homepage needed JavaScript rendering: {{ 'yes' if site.render.homepage_rendered else 'no' }}</td></tr>
+    <tr><td>Rendering</td><td>{{ site.render.mode }}; homepage {{ 'was rendered with JavaScript' if site.render.homepage_rendered else 'was read as raw HTML' }}{% if render_note %} · <b>{{ render_note }}</b>{% endif %}</td></tr>
     <tr><td>Crawl limits</td><td>{{ site.limits.max_pages }} pages, depth {{ site.limits.max_depth }}{% if site.limits.hit_page_cap %} · <b>page cap reached: larger sites were sampled</b>{% endif %}</td></tr>
   </table>
   {% elif c == 'onpage' %}
@@ -341,6 +341,7 @@
     {% if not_judged %}<li>{{ not_judged | length }} pages were not judged by Jev (request failed or budget cap reached); they carry no Jev findings, which is not the same as passing.</li>{% endif %}
     <li>The crawl covered {{ n_fetched }} URLs{% if site.limits.hit_page_cap %}, stopping at the page cap, so site-wide counts describe a sample{% endif %}. Orphan and depth findings only see links on crawled pages.</li>
     {% if dfs %}<li>Rankings, keywords and backlinks come from DataForSEO's databases, not from Search Console or analytics. Nothing here measures actual visits or revenue.</li>{% else %}<li>No Search Console, analytics, backlink or keyword data was used (run with --full for DataForSEO). Nothing here measures rankings, traffic or revenue.</li>{% endif %}
+    {% if render_note %}<li><b>{{ render_note }}.</b></li>{% endif %}
     <li>PageSpeed lab scores vary between runs. Field data exists only for sites with enough Chrome traffic.</li>
     <li>Rules marked heuristic are editorial conventions, not search engine requirements.</li>
   </ul>

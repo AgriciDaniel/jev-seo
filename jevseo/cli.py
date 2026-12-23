@@ -162,6 +162,8 @@ def perf_findings(perf: dict | None) -> list[dict]:
 
 def digest(d: dict) -> str:
     """Compact, evidence-only brief for the lead agent writing the narrative."""
+    from jevseo import checks
+
     s, j = d["scores"], d["jev"]
     pages = [p for p in d["pages"] if p.get("kind") == "page" and p.get("status") == 200]
     lines = [
@@ -171,6 +173,9 @@ def digest(d: dict) -> str:
         f"Caps: {'; '.join(s['caps']) or 'none'}. Completeness: {s['completeness']}",
         f"PARTIAL AUDIT: {'; '.join(s['partial'])}. Say so in the narrative." if s.get("partial") else "Full assessment: Jev and PageSpeed both available.",
     ]
+    note = checks.unrendered_note(d["site"].get("render") or {})
+    if note:
+        lines.append(f"RENDERING: {note}. Say so in the narrative.")
     if j.get("site"):
         site = j["site"]
         lines.append("Jev site view (copy these numbers exactly):")
