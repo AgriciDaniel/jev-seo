@@ -113,7 +113,8 @@ class Fetcher:
 def read_robots(fetcher: Fetcher, origin: str) -> dict:
     url = origin + "/robots.txt"
     r = fetcher.get(url)
-    body = r.text if r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") else ""
+    # RFC 9309: the file is UTF-8. requests would fall back to Latin-1 for text/plain, and a byte order mark would hide the first line.
+    body = r.content.decode("utf-8-sig", "replace") if r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") else ""
     parser = Robots(body)
     sitemaps = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", body)
     probe = origin + "/"

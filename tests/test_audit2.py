@@ -936,5 +936,27 @@ class IncompleteScoreTests(unittest.TestCase):
         self.assertIn(f"({letter}, partial)", cli.digest(data).split("\n")[2])
 
 
+class RobotsFileEncodingTests(unittest.TestCase):
+    """RFC 9309, 2.2: the file is UTF-8, whatever the server says or leaves out."""
+
+    def crawl(self, robots, ctype):
+        site = LocalSite(self, lambda path: (200, {"content-type": ctype}, robots) if path == "/robots.txt" else html("Home page title here", "word " * 200 + '<a href="/caf%C3%A9">c</a>'))
+        return site, site.crawl()
+
+    def test_byte_order_mark_and_accents_without_a_charset(self):
+        for ctype in ("text/plain", "text/plain; charset=iso-8859-1", "text/plain; charset=utf-8"):
+            with self.subTest(ctype):
+                _, out = self.crawl("\ufeffUser-agent: *\nDisallow: /\n", ctype)
+                self.assertTrue(out["robots"]["disallow_all"])
+                self.assertFalse(out["robots"]["search_bots"]["Googlebot"])
+                site, out = self.crawl("User-agent: *\nDisallow: /caf\u00e9\n", ctype)
+                self.assertNotIn("/caf%C3%A9", site.hits)
+                self.assertEqual(len(out["blocked_by_robots"]), 1)
+
+    def test_sitemap_on_the_first_line_after_a_byte_order_mark(self):
+        _, out = self.crawl("\ufeffSitemap: https://example.org/s.xml\n", "text/plain")
+        self.assertEqual(out["robots"]["sitemaps"], ["https://example.org/s.xml"])
+
+
 if __name__ == "__main__":
     unittest.main()
