@@ -447,7 +447,7 @@ def run_checks(crawl: dict) -> list[dict]:
     heavy = [p for p in pages if (p.get("bytes") or 0) > 500_000]
     if heavy:
         out.append(finding("heavy_html", [p["url"] for p in heavy], "; ".join(f"{urlparse(p['url']).path or '/'}: {p['bytes'] // 1024} KB" for p in heavy[:6])))
-    ext_bad = [u for u, st in crawl["external_status"].items() if st is not None and st >= 400 and st not in (401, 403, 429, 999)]
+    ext_bad = [u for u, st in crawl["external_status"].items() if isinstance(st, int) and st >= 400 and st not in (401, 403, 429, 999)]
     if ext_bad:
         out.append(finding("broken_external_links", ext_bad, f"{len(ext_bad)} of {len(crawl['external_status'])} sampled outbound links"))
     return out

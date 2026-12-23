@@ -32,6 +32,7 @@ SKIP_EXT = re.compile(r"\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|gz|mp4|mp3|we
 AI_BOTS = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-SearchBot", "Claude-User", "PerplexityBot", "Perplexity-User", "Google-Extended", "Applebot-Extended",
            "Meta-ExternalAgent", "Meta-WebIndexer", "Amazonbot", "Amzn-SearchBot", "CCBot", "Bytespider"]
 SEARCH_BOTS = ["Googlebot", "Bingbot"]
+BLOCKED = "blocked by robots.txt"
 SECURITY_HEADERS = ["strict-transport-security", "content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy", "permissions-policy"]
 
 
@@ -61,6 +62,7 @@ class Fetcher:
         self.last = 0.0
         self.requests = 0
         self.public: dict[str, bool] = {}
+        self.may_enter = lambda url: True  # the site's robots.txt rules, set once the file was read
 
     def _pace(self) -> None:
         with self.lock:
@@ -78,11 +80,17 @@ class Fetcher:
         return self.public[host]
 
     def _send(self, method: str, url: str, **kw) -> requests.Response | None:
-        """Follow redirects by hand so every hop passes the private-network guard."""
+        """Follow redirects by hand so every hop passes the private-network guard and robots.txt.
+        The caller checks the first address. A closed target is not requested: the answer then has
+        its address and the history, but no status."""
         history = []
         for _ in range(10):
             if urlparse(url).scheme not in ("http", "https") or not self._allowed_host(url):
                 return None
+            if history and not self.may_enter(url):
+                stopped = requests.Response()
+                stopped.url, stopped.history = url, history
+                return stopped
             self._pace()
             try:
                 r = self.session.request(method, url, timeout=TIMEOUT, allow_redirects=False, **kw)
@@ -100,14 +108,14 @@ class Fetcher:
     def get(self, url: str, **kw) -> requests.Response | None:
         return self._send("GET", url, **kw)
 
-    def head(self, url: str) -> int | None:
+    def head(self, url: str) -> int | str | None:
         r = self._send("HEAD", url)
         # Some servers (support.google.com among them) fail HEAD but serve GET: never call a link broken on HEAD alone.
-        if r is None or r.status_code >= 400:
+        if r is None or (r.status_code or 0) >= 400:
             r = self._send("GET", url, stream=True)
-            if r is not None:
+            if r is not None and r.status_code:
                 r.close()
-        return r.status_code if r is not None else None
+        return None if r is None else r.status_code or "blocked"
 
 
 def read_robots(fetcher: Fetcher, origin: str) -> dict:
@@ -144,7 +152,7 @@ def read_sitemaps(fetcher: Fetcher, urls: list[str], limit: int = 5000) -> dict:
         r = fetcher.get(sm)
         entry = {"url": sm, "status": r.status_code if r is not None else None, "urls": 0, "error": None, "lastmod": 0}
         if r is None or r.status_code != 200:
-            entry["error"] = "unreachable" if r is None else f"HTTP {r.status_code}"
+            entry["error"] = "unreachable" if r is None else f"HTTP {r.status_code}" if r.status_code else BLOCKED
             out.append(entry)
             continue
         content = r.content
@@ -246,6 +254,8 @@ def _fetch_page(fetcher: Fetcher, url: str, site_host: str) -> dict:
     rec = {"url": url, "fetched_at": now(), "fetch_ms": elapsed}
     if r is None:
         return rec | {"status": None, "error": "network error or timeout"}
+    if r.status_code is None:
+        return rec | {"status": None, "error": BLOCKED, "final_url": clean_url(r.url), "redirect_chain": [{"url": h.url, "status": h.status_code} for h in r.history]}
     ctype = r.headers.get("content-type", "")
     rec |= {
         "status": r.status_code,
@@ -330,6 +340,11 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
 
     robots = read_robots(fetcher, origin)
     parser = robots.pop("_parser")
+
+    def may_enter(url: str) -> bool:
+        return host_key(urlparse(url).netloc) != site or parser.can_fetch(USER_AGENT, url)
+
+    fetcher.may_enter = may_enter
     if robots["crawl_delay"]:
         fetcher.delay = min(float(robots["crawl_delay"]), 5.0)
         workers = 1
@@ -365,7 +380,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     deadline = time.monotonic() + time_budget
 
     def allowed(u: str) -> bool:
-        return parser.can_fetch(USER_AGENT, real.get(u, u)) if robots["present"] else True
+        return may_enter(real.get(u, u))
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while (queue or sitemap_seed) and len(pages) < max_pages and time.monotonic() < deadline:
@@ -376,7 +391,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                     continue
                 if not allowed(u):
                     blocked.append(u)
-                    pages[u] = {"url": u, "status": None, "error": "blocked by robots.txt", "depth": depth.get(u)}
+                    pages[u] = {"url": u, "status": None, "error": BLOCKED, "depth": depth.get(u)}
                     continue
                 batch.append(u)
                 pages[u] = {}
@@ -405,12 +420,14 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                         "status": rec["redirect_chain"][0]["status"] if rec.get("redirect_chain") else rec.get("status"),
                         "final_status": rec.get("status"),
                         "in_sitemap": u in in_sitemap,
-                    }
+                    } | ({"error": BLOCKED} if rec.get("error") == BLOCKED else {})
                     if target in pages or host_key(urlparse(target).netloc) != site:
                         continue
                     depth[target] = min(depth.get(target, 99), rec["depth"])
                     rec = rec | {"url": target, "reached_via": u, "depth": depth[target]}
                     u = target
+                if rec.get("error") == BLOCKED:
+                    blocked.append(u)
                 rec["kind"] = "page"
                 rec["in_sitemap"] = u in in_sitemap
                 pages[u] = rec
@@ -447,7 +464,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     # A link is broken when its final destination fails; robots-blocked targets are unknown, not broken.
     status_of = {}
     for u, p in pages.items():
-        if p.get("error") == "blocked by robots.txt":
+        if p.get("error") == BLOCKED:
             status_of[u] = "blocked"
         elif p.get("kind") == "redirect":
             final = p.get("final_status")

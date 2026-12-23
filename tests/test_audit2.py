@@ -937,7 +937,7 @@ class IncompleteScoreTests(unittest.TestCase):
 
 
 class RobotsFileEncodingTests(unittest.TestCase):
-    """RFC 9309, 2.2: the file is UTF-8, whatever the server says or leaves out."""
+    """RFC 9309, 2.3: the file is UTF-8, whatever the server says or leaves out."""
 
     def crawl(self, robots, ctype):
         site = LocalSite(self, lambda path: (200, {"content-type": ctype}, robots) if path == "/robots.txt" else html("Home page title here", "word " * 200 + '<a href="/caf%C3%A9">c</a>'))
@@ -956,6 +956,75 @@ class RobotsFileEncodingTests(unittest.TestCase):
     def test_sitemap_on_the_first_line_after_a_byte_order_mark(self):
         _, out = self.crawl("\ufeffSitemap: https://example.org/s.xml\n", "text/plain")
         self.assertEqual(out["robots"]["sitemaps"], ["https://example.org/s.xml"])
+
+
+class RobotsRedirectTests(unittest.TestCase):
+    """A rule counts for the address a redirect leads to, not only for the one in the link."""
+
+    def crawl(self, robots, redirects, links, **options):
+        def respond(path):
+            if path == "/robots.txt":
+                return 200, {"content-type": "text/plain"}, robots
+            if path in redirects:
+                return 301, {"location": redirects[path]}, ""
+            return html(f"Title of page {path}", "word " * 200 + "".join(f'<a href="{l}">{l}</a>' for l in links if path == "/"))
+
+        site = LocalSite(self, respond)
+        return site, site.crawl(**options)
+
+    def page(self, out, path):
+        return next(p for p in out["pages"] if p["url"].endswith(path))
+
+    def test_page_behind_a_redirect_is_not_entered(self):
+        robots = "User-agent: *\nDisallow: /private/\n"
+        cases = {"slash added": ({"/private": "/private/"}, "/private"), "other address": ({"/go": "/private/a"}, "/go"), "second hop": ({"/go": "/mid", "/mid": "/private/a"}, "/go")}
+        for name, (redirects, link) in cases.items():
+            with self.subTest(name):
+                site, out = self.crawl(robots, redirects, [link, "/open"])
+                self.assertEqual([h for h in site.hits if h.startswith("/private/")], [])
+                self.assertIn("/open", site.hits)
+                target = self.page(out, "/private/" if name == "slash added" else "/private/a")
+                self.assertEqual((target["status"], target["error"]), (None, "blocked by robots.txt"))
+                self.assertEqual([u.rsplit("/private", 1)[1] for u in out["blocked_by_robots"]], [target["url"].rsplit("/private", 1)[1]])
+                ids = {f["id"] for f in checks.run_checks(out)}
+                self.assertFalse(ids & {"broken_internal_links", "http_errors"}, "blocked is unknown, not broken")
+
+    def test_link_check_stops_at_the_rule_too(self):
+        site, out = self.crawl("User-agent: *\nDisallow: /private/\n", {"/go": "/private/a"}, ["/go"], max_pages=1)
+        self.assertIn("/go", site.hits)
+        self.assertEqual([h for h in site.hits if h.startswith("/private/")], [])
+        self.assertEqual({k.rsplit("/", 1)[1]: v for k, v in out["link_status"].items()}["go"], "blocked")
+        self.assertNotIn("broken_internal_links", {f["id"] for f in checks.run_checks(out)})
+
+    def test_allowed_redirects_still_work(self):
+        site, out = self.crawl("User-agent: *\nDisallow: /private/\n", {"/go": "/open"}, ["/go"])
+        self.assertEqual(self.page(out, "/open")["status"], 200)
+
+    def test_another_host_is_not_judged_by_this_robots_file(self):
+        def respond(path):
+            if path == "/robots.txt":
+                return 200, {"content-type": "text/plain"}, "User-agent: *\nDisallow: /private/\n"
+            if path == "/go":
+                return 301, {"location": site.url.replace("localhost", "127.0.0.1") + "private/a"}, ""
+            return html(f"Title of page {path}", "word " * 200 + '<a href="/go">go</a>')
+
+        site = LocalSite(self, respond)
+        out = site.crawl()
+        self.assertIn("/private/a", site.hits)
+        self.assertEqual(out["blocked_by_robots"], [])
+
+    def test_the_fetcher_reports_where_it_stopped(self):
+        fetcher = crawl.Fetcher()
+        fetcher.may_enter = lambda url: "example.org" not in url
+        first, last = mock.Mock(is_redirect=True, headers={"location": "https://example.org/private"}, url="https://a.example/"), mock.Mock(is_redirect=False, status_code=200)
+        with mock.patch.object(fetcher.session, "request", side_effect=[first, last]) as request, mock.patch.object(crawl, "public_host", lambda host: True):
+            r = fetcher.get("https://a.example/")
+        self.assertEqual((r.status_code, r.url, request.call_count), (None, "https://example.org/private", 1))
+
+    def test_probes_survive_a_homepage_that_leads_to_a_closed_folder(self):
+        site, out = self.crawl("User-agent: *\nDisallow: /en/\n", {"/": "/en/"}, [])
+        self.assertEqual(site.hits.count("/en/"), 1, "only the first request, before robots.txt was known")
+        self.assertIn("robots.txt", checks.unread_reason(out))
 
 
 if __name__ == "__main__":
