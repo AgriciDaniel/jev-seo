@@ -51,13 +51,15 @@ homepage URL
 - robots.txt is checked for every address on this site, redirect targets
   included. Three exceptions: the homepage is requested once before the
   file is known, the site checks (404 page, llms.txt, sitemap) use fixed
-  addresses, and a page opened in the browser may load what it wants.
+  addresses, and scripts on a page opened in the browser are not checked.
 - When robots.txt answers with a server error, the audit reports it as a
   high finding and still reads the pages it was asked to read.
 - `/about` and `/about/` count as one page. It is requested and shown the
-  way the site writes it. If a site serves different content on the two,
-  only the first one seen is audited. Links that reach a page through a
-  slash redirect are not reported.
+  way the site writes it. When one of the two fails, the working one is
+  audited and links to the other are reported as broken (up to 100 such
+  addresses are checked). If both work with different content, or
+  robots.txt closes the one seen first, the second one is not audited.
+  Links that reach a page through a slash redirect are not reported.
 - A bot wall that answers HTTP 200 with a challenge page looks like a
   normal, thin page. Check the homepage text in the digest.
 - Page cap and time budget mean large sites are sampled. Orphan and depth

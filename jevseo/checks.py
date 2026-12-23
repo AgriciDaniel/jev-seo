@@ -234,7 +234,7 @@ def run_checks(crawl: dict) -> list[dict]:
         out.append(finding("sitemap_errors", [f["url"] for f in bad_sm], "; ".join(f"{f['url']}: {f['error']}" for f in bad_sm)))
     if good_sm:
         in_sm = set(sm["urls"])
-        bad = [u for u in in_sm if u in by_url and (by_url[u].get("kind") == "redirect" or (by_url[u].get("status") or 0) >= 400 or (by_url[u].get("kind") == "page" and "word_count" in by_url[u] and not indexable(by_url[u])))]
+        bad = [u for u in in_sm if u not in by_url and isinstance(status.get(u), int) and status[u] >= 400 or u in by_url and (by_url[u].get("kind") == "redirect" or (by_url[u].get("status") or 0) >= 400 or (by_url[u].get("kind") == "page" and "word_count" in by_url[u] and not indexable(by_url[u])))]
         if bad:
             out.append(finding("sitemap_bad_urls", sorted(bad), f"{len(bad)} of the crawled sitemap URLs are not final indexable pages"))
         missing = [p["url"] for p in pages if indexable(p) and not p.get("in_sitemap")]
@@ -290,6 +290,8 @@ def run_checks(crawl: dict) -> list[dict]:
     status_by_key = {normalize_url(u): st for u, st in status.items()}
 
     def canon_bad(target: str) -> bool:
+        if target not in by_url and isinstance(status.get(target), int) and status[target] >= 400:
+            return True  # this exact spelling fails, whatever the other one does
         rec = by_key.get(normalize_url(target), {})
         st = rec.get("status") if rec else status_by_key.get(normalize_url(target))
         return rec.get("kind") == "redirect" or (isinstance(st, int) and st >= 400)

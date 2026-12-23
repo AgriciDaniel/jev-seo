@@ -160,11 +160,12 @@ class LocalSite:
 
     def __init__(self, case, respond):
         site = self
-        self.hits = []
+        self.hits, self.gets = [], []
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 site.hits.append(self.path)
+                site.gets += [self.path] if self.command == "GET" else []
                 status, headers, body = respond(self.path)
                 data = body.encode("utf-8")
                 self.send_response(status)
@@ -677,7 +678,7 @@ class FinalSlashTests(unittest.TestCase):
 
     def test_real_addresses_are_requested_and_shown(self):
         self.assertEqual(set(self.pages), {"/", "/about/", "/about/team/", "/news", "/private/"})
-        self.assertNotIn("/about", self.site.hits)
+        self.assertNotIn("/about", self.site.gets, "the page is not read through the redirect; its link is only checked")
         self.assertEqual([p for p in self.pages.values() if p.get("redirect_chain")], [])
         self.assertEqual({self.path(l["url"]) for l in self.pages["/about/team/"]["links_internal"]}, {"/about/"}, "both spellings are one page")
         self.assertEqual(self.pages["/about/"]["inlinks"], 2)
@@ -1025,6 +1026,85 @@ class RobotsRedirectTests(unittest.TestCase):
         site, out = self.crawl("User-agent: *\nDisallow: /en/\n", {"/": "/en/"}, [])
         self.assertEqual(site.hits.count("/en/"), 1, "only the first request, before robots.txt was known")
         self.assertIn("robots.txt", checks.unread_reason(out))
+
+
+class TwoSpellingsTests(unittest.TestCase):
+    """/about and /about/ may answer differently: the working one is audited, the broken one is a broken link."""
+
+    path = staticmethod(lambda u: "/" + u.split("/", 3)[3])
+
+    def crawl(self, table, sitemap=None, robots=None, **options):
+        def respond(path):
+            if path == "/robots.txt":
+                return (200, {"content-type": "text/plain"}, robots) if robots else (404, {}, "")
+            if path == "/sitemap.xml" and sitemap:
+                return 200, {"content-type": "application/xml"}, "<urlset>" + "".join(f"<url><loc>{site.url}{p}</loc></url>" for p in sitemap) + "</urlset>"
+            answer = table.get(path, (404, {"content-type": "text/html"}, "gone"))
+            return answer if isinstance(answer, tuple) else html(f"Title of page {path}", "word " * 200 + answer)
+
+        site = LocalSite(self, respond)
+        out = site.crawl(**options)
+        found = {f["id"]: f for f in checks.run_checks(out)}
+        return site, {self.path(p["url"]): p for p in out["pages"]}, {self.path(u): s for u, s in out["link_status"].items()}, found
+
+    def assert_split(self, pages, status, found, source):
+        self.assertEqual(pages["/about/"]["status"], 200)
+        self.assertNotIn("/about", pages)
+        self.assertEqual((status["/about/"], status["/about"]), (200, 404))
+        broken = found["broken_internal_links"]
+        self.assertEqual([self.path(u) for u in broken["urls"]], [source])
+        self.assertEqual([self.path(u) for u in broken["detail"]["targets"]], ["/about"])
+        self.assertNotIn("http_errors", found)
+
+    def test_broken_spelling_seen_first(self):
+        site, pages, status, found = self.crawl({"/": '<a href="/about">bad</a><a href="/x">x</a>', "/x": '<a href="/about/">good</a>', "/about/": '<a href="/deep">d</a>', "/deep": ""})
+        self.assert_split(pages, status, found, "/")
+        self.assertEqual(pages["/deep"]["status"], 200, "links of the page found late are followed")
+        self.assertEqual(pages["/about/"]["inlinks"], 1)
+
+    def test_working_spelling_seen_first(self):
+        _, pages, status, found = self.crawl({"/": '<a href="/about/">good</a><a href="/x">x</a>', "/x": '<a href="/about">bad</a>', "/about/": ""})
+        self.assert_split(pages, status, found, "/x")
+        self.assertEqual(pages["/about/"]["inlinks"], 1)
+
+    def test_both_spellings_on_one_page(self):
+        for links in ('<a href="/about">bad</a><a href="/about/">good</a>', '<a href="/about/">good</a><a href="/about">bad</a>'):
+            with self.subTest(links):
+                _, pages, status, found = self.crawl({"/": links, "/about/": ""})
+                self.assert_split(pages, status, found, "/")
+
+    def test_broken_spelling_in_the_sitemap(self):
+        _, pages, _, found = self.crawl({"/": '<a href="/about/">good</a>', "/about/": ""}, sitemap=["", "about"])
+        self.assertEqual(pages["/about/"]["status"], 200)
+        self.assertEqual([self.path(u) for u in found["sitemap_bad_urls"]["urls"]], ["/about"])
+        self.assertEqual([self.path(u) for u in found["not_in_sitemap"]["urls"]], ["/about/"])
+
+    def test_both_broken_is_one_broken_page(self):
+        _, pages, status, _ = self.crawl({"/": '<a href="/gone">a</a><a href="/gone/">b</a>'})
+        self.assertEqual([p["status"] for u, p in pages.items() if "gone" in u], [404])
+        self.assertEqual({u: s for u, s in status.items() if "gone" in u}, {"/gone": 404, "/gone/": 404})
+
+    def test_redirect_to_the_other_spelling_does_not_rename_the_page(self):
+        table = {path: html("About us title", "word " * 200, '<link rel="canonical" href="/about/">') for path in ("/about", "/about/")}
+        _, pages, _, found = self.crawl(table | {"/": '<a href="/about/">a</a><a href="/n">n</a>', "/n": '<a href="/old">old</a>', "/old": (301, {"location": "/about"}, "")})
+        self.assertIn("/about/", pages)
+        self.assertNotIn("/about", pages)
+        self.assertNotIn("canonical_elsewhere", found)
+
+    def test_canonical_to_the_broken_spelling(self):
+        _, _, _, found = self.crawl({"/": '<a href="/about/">good</a><a href="/about">bad</a>', "/about/": html("About us title", "word " * 200, '<link rel="canonical" href="/about">')})
+        self.assertEqual([self.path(u) for u in found["canonical_broken"]["urls"]], ["/about/"])
+
+    def test_spelling_closed_by_robots_is_not_requested(self):
+        site, pages, _, found = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about": ""}, robots="User-agent: *\nDisallow: /about/\n")
+        self.assertNotIn("/about/", site.hits)
+        self.assertEqual(pages["/about"]["status"], 200)
+        self.assertNotIn("broken_internal_links", found)
+
+    def test_healthy_site_with_a_slash_redirect_has_no_finding(self):
+        _, pages, status, found = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about": (301, {"location": "/about/"}, ""), "/about/": ""})
+        self.assertEqual(set(status), {"/", "/about/"})
+        self.assertFalse({"broken_internal_links", "http_errors", "links_to_redirects"} & set(found))
 
 
 if __name__ == "__main__":

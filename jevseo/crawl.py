@@ -327,11 +327,21 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     # Pages are keyed by normalize_url, so /about and /about/ are one page. `real` keeps the address to
     # request and show: the first spelling seen, then the one that answered.
     real: dict[str, str] = {}
+    spellings: dict[str, set[str]] = {}
+    dead: dict[str, int | None] = {}  # a spelling that fails while the page may work under the other one
 
     def key(u: str) -> str:
-        k = normalize_url(u)
-        real.setdefault(k, clean_url(u))
+        k, address = normalize_url(u), clean_url(u)
+        real.setdefault(k, address)
+        spellings.setdefault(k, set()).add(address)
         return k
+
+    def address(u: str) -> str:
+        """The page's one real address, or the broken spelling as it was written."""
+        return clean_url(u) if clean_url(u) in dead else real.get(normalize_url(u), u)
+
+    def failed(st) -> bool:
+        return st is None or isinstance(st, int) and st >= 400
 
     final_home = key(home.url)
     origin = f"{urlparse(final_home).scheme}://{urlparse(final_home).netloc}"
@@ -382,6 +392,23 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     def allowed(u: str) -> bool:
         return may_enter(real.get(u, u))
 
+    def other_spellings() -> list[dict]:
+        """Pages that failed, fetched again under a spelling that a link or the sitemap used in the meantime."""
+        found = []
+        for k, p in pages.items():
+            if p.get("kind") != "page" or p.get("error") == BLOCKED or not failed(p.get("status")):
+                continue
+            for other in spellings.get(k, set()) - {real[k]} - set(dead):
+                if not may_enter(other) or time.monotonic() >= deadline:
+                    continue
+                rec = fetch_page(fetcher, other, site) | {"url": k}
+                if failed(rec.get("status")):
+                    dead[other] = rec.get("status")
+                    continue
+                dead[real[k]], real[k] = p.get("status"), other
+                found.append(rerender(rec, renderer, site) if needs_render(rec) else rec)
+        return found
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while (queue or sitemap_seed) and len(pages) < max_pages and time.monotonic() < deadline:
             batch = []
@@ -406,13 +433,19 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
             for i, rec in enumerate(results):
                 if needs_render(rec) or render_mode == "always" and rec.get("status") == 200 and "word_count" in rec:
                     results[i] = rerender(rec, renderer if time.monotonic() < deadline else None, site)
-            for rec in results:
+            todo = deque(results)
+            while True:
+                todo.extend([] if todo else other_spellings())
+                if not todo:
+                    break
+                rec = todo.popleft()
                 u = rec["url"]
                 rec["depth"] = depth.get(u, 99)
                 target = u
                 if rec.get("final_url"):
                     target = normalize_url(rec["final_url"])
-                    real[target] = rec["final_url"]
+                    if target == u or target not in pages:  # a redirect never renames a page that was already read
+                        real[target] = rec["final_url"]
                 if target != u:
                     # Keep the redirect as its own record; the content belongs to the target only.
                     pages[u] = {k: rec.get(k) for k in ("url", "status", "final_url", "redirect_chain", "fetched_at", "depth")} | {
@@ -446,21 +479,9 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     hit_time = time.monotonic() >= deadline
     hit_cap = sum(1 for p in pages.values() if p.get("kind") != "redirect") >= max_pages or len(pages) >= max_pages
 
-    # Inlinks and link status for internal targets never crawled (bounded HEAD checks).
-    inlinks: dict[str, int] = {}
-    anchors: dict[str, list[str]] = {}
-    for rec in pages.values():
-        for v, link in {key(l["url"]): l for l in rec.get("links_internal", [])}.items():
-            if v != rec["url"]:
-                inlinks[v] = inlinks.get(v, 0) + 1
-                if link["anchor"]:
-                    anchors.setdefault(v, []).append(link["anchor"])
+    # Link status for internal targets never crawled (bounded HEAD checks).
     redirect_to = {u: normalize_url(p["final_url"]) for u, p in pages.items() if p.get("kind") == "redirect" and p.get("final_url")}
-    for src, n in list(inlinks.items()):
-        target = redirect_to.get(src)
-        if target and target != src:
-            inlinks[target] = inlinks.get(target, 0) + n
-            anchors.setdefault(target, []).extend(anchors.get(src, []))
+    linked = list(dict.fromkeys([v for rec in pages.values() for v in (key(l["url"]) for l in rec.get("links_internal", [])) if v != rec["url"]] + list(redirect_to.values())))
     # A link is broken when its final destination fails; robots-blocked targets are unknown, not broken.
     status_of = {}
     for u, p in pages.items():
@@ -472,10 +493,32 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         else:
             status_of[u] = p.get("status")
     log("checking link targets and a sample of outbound links")
-    unchecked = [u for u in inlinks if u not in status_of and not SKIP_EXT.search(urlparse(u).path) and allowed(u)][:150]
+    unchecked = [u for u in linked if u not in status_of and not SKIP_EXT.search(urlparse(u).path) and allowed(u)][:150]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for u, st in zip(unchecked, pool.map(lambda u: fetcher.head(real[u]), unchecked)):
             status_of[u] = st
+        # The other spelling of a page that works may still be a broken link. Spellings seen redirecting are fine.
+        seen = {h["url"] for p in pages.values() for h in p.get("redirect_chain") or []}
+        others = [(k, s) for k in status_of if status_of[k] != "blocked" for s in sorted(spellings.get(k, set()) - {real[k]} - set(dead) - seen) if may_enter(s)][:100]
+        for (k, other), st in zip(others, pool.map(lambda ks: fetcher.head(ks[1]), others)):
+            if failed(st):
+                dead[other] = st
+            elif failed(status_of[k]) and k not in pages:
+                dead[real[k]], real[k], status_of[k] = status_of[k], other, st
+
+    inlinks: dict[str, int] = {}
+    anchors: dict[str, list[str]] = {}
+    for rec in pages.values():
+        for v, link in {key(l["url"]): l for l in rec.get("links_internal", []) if clean_url(l["url"]) not in dead}.items():
+            if v != rec["url"]:
+                inlinks[v] = inlinks.get(v, 0) + 1
+                if link["anchor"]:
+                    anchors.setdefault(v, []).append(link["anchor"])
+    for src, n in list(inlinks.items()):
+        target = redirect_to.get(src)
+        if target and target != src:
+            inlinks[target] = inlinks.get(target, 0) + n
+            anchors.setdefault(target, []).extend(anchors.get(src, []))
     externals = list(dict.fromkeys(l["url"] for p in pages.values() for l in p.get("links_external", [])))
     ext_sample = externals[:80]
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -485,13 +528,16 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         p["inlinks"] = inlinks.get(u, 0)
         p["inlink_anchors"] = sorted(set(anchors.get(u, [])))[:15]
 
-    # From here on every reference to a page uses its one real address.
+    # From here on every reference to a page uses its one real address; broken spellings keep their own.
+    sitemaps["urls"] = [address(u) for u in sitemaps["urls"]]
+    listed = set(sitemaps["urls"])
     for p in pages.values():
         p["url"] = real.get(p["url"], p["url"])
+        if "in_sitemap" in p:
+            p["in_sitemap"] = p["url"] in listed
         for link in p.get("links_internal", []):
-            link["url"] = real[key(link["url"])]
-    status_of = {real.get(u, u): st for u, st in status_of.items()}
-    sitemaps["urls"] = [real.get(normalize_url(u), u) for u in sitemaps["urls"]]
+            link["url"] = address(link["url"])
+    status_of = {real.get(u, u): st for u, st in status_of.items()} | dead
     home_rec = pages.get(final_home, {})
     unrendered = sum(1 for p in pages.values() if p.get("unrendered"))
     return {
