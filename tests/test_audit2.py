@@ -528,5 +528,83 @@ class LighthouseTests(unittest.TestCase):
         self.assertEqual(load_narrative(tmp, data)["unverified_numbers"], ["777"])
 
 
+class DataForSEORequestTests(unittest.TestCase):
+    """What is asked for, with every answer mocked. Prices are DataForSEO's list prices read on 2026-12-23."""
+
+    def element(self, kind, position):
+        return {"type": kind, "rank_group": position, "url": "https://example.org/x", "etv": 5}
+
+    def row(self, keyword, volume=100):
+        return {"keyword": keyword, "keyword_info": {"search_volume": volume}}
+
+    def answer(self, path, task):
+        if "domain_rank_overview" in path:
+            return {"items": [{"metrics": {"organic": {"count": 9, "etv": 50}}}]}
+        if "ranked_keywords" in path:
+            rows = [("paid term", "paid", 1), ("organic one", "organic", 4), ("organic two", "organic", 6), ("organic three", "organic", 9), ("organic four", "organic", 12), ("organic five", "organic", 15)]
+            return {"total_count": 6, "items": [{"keyword_data": self.row(k), "ranked_serp_element": {"serp_item": self.element(kind, pos)}} for k, kind, pos in rows]}
+        if "competitors_domain" in path:
+            return {"items": [{"domain": f"rival{i}.example", "intersections": 9 - i, "full_domain_metrics": {"organic": {"count": 20}}} for i in range(6)]}
+        if "domain_intersection" in path:
+            return {"items": [{"keyword_data": self.row(f"{kind} gap {task['target1']}"), "first_domain_serp_element": self.element(kind, 3)} for kind in ("paid", "organic")]}
+        if "llm_mentions" in path:
+            return {"total_count": 2, "items": [{"platform": p, "model_name": m, "question": "q", "sources": []} for p, m in (("google", "google_ai_overview"), ("chat_gpt", "gpt"))]}
+        return {"items": []}
+
+    def collect(self, loc=2840, lang="en"):
+        sent = []
+
+        def post(client, path, task):
+            sent.append((path, task))
+            return self.answer(path, task)
+
+        with mock.patch.object(dfs, "secret", lambda name: "x"), mock.patch.object(dfs.DataForSEO, "post", post):
+            return dfs.collect("example.org", {"title": "Home"}, loc, lang, 1.0, log=lambda *_: None), sent
+
+    def test_paid_ads_are_not_rankings(self):
+        out, sent = self.collect()
+        self.assertEqual([k["keyword"] for k in out["ranked"]], ["organic one", "organic two", "organic three", "organic four", "organic five"])
+        self.assertEqual([k["keyword"] for k in out["opportunities"] if k["source"].startswith("gap")], ["organic gap rival0.example", "organic gap rival1.example"])
+        for part in ("ranked_keywords", "competitors_domain", "domain_intersection"):
+            tasks = [task for path, task in sent if part in path]
+            self.assertTrue(tasks, part)
+            for task in tasks:
+                self.assertEqual(task.get("item_types"), ["organic"], part)
+
+    def test_mentions_cover_both_platforms_in_the_audited_market(self):
+        out, sent = self.collect(2826, "en")
+        path, task = next((p, t) for p, t in sent if "llm_mentions" in p)
+        self.assertEqual(path, "ai_optimization/llm_mentions/search_mentions/live")
+        self.assertNotIn("platform", task)
+        self.assertEqual((task["location_code"], task["language_code"]), (2826, "en"))
+        self.assertEqual({m["platform"] for m in out["mentions"]["items"]}, {"google", "chat_gpt"})
+
+    def list_price(self, path, task):
+        if path.startswith("dataforseo_labs/"):
+            return 0.012 + 0.00012 * task.get("limit", 1)
+        if path.startswith("backlinks/"):
+            return 0.024 + 0.000036 * len(task.get("targets", [1]))
+        if path.startswith("serp/"):
+            self.assertEqual(task["depth"], 10)
+            return 0.004 + (0.002 if task.get("load_async_ai_overview") else 0)
+        return 0.1 + 0.001 * task["limit"]
+
+    def test_estimates_are_above_the_list_price(self):
+        _, sent = self.collect()
+        for path, task in sent:
+            with self.subTest(path=path):
+                self.assertIn(path, dfs.ESTIMATE)
+                self.assertGreater(dfs.ESTIMATE[path], self.list_price(path, task))
+
+    def test_documented_cost_matches_the_list_price(self):
+        _, sent = self.collect()
+        self.assertEqual(len(sent), 17)
+        self.assertEqual(f"{sum(self.list_price(*job) for job in sent):.2f}", "0.36")
+        for name in ("README.md", "SKILL.md"):
+            text = (REPO / name).read_text(encoding="utf-8")
+            self.assertIn("0.36", text, name)
+            self.assertNotIn("about 0.30", text, name)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,8 @@
 
 Paid per call. Every request is checked against a hard budget before it is
 sent, and the cost DataForSEO reports is recorded per call. Response shapes
-were confirmed live on 2026-09-22. Positions use `rank_group` (organic rank),
+were confirmed live on 2026-09-22, except the search_mentions path, which
+follows the documentation of 2026-12-23 and has not been called yet. Positions use `rank_group` (organic rank),
 not `rank_absolute`, which also counts SERP features.
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ import requests
 from jevseo.env import secret
 
 BASE = "https://api.dataforseo.com/v3/"
-# Pre-dispatch estimates in USD, deliberately above the observed cost, so the cap is never overrun.
+# Pre-dispatch estimates in USD, above the list price of the largest request made here (prices: references/facts.md).
 ESTIMATE = {
     "dataforseo_labs/google/domain_rank_overview/live": 0.02,
     "dataforseo_labs/google/ranked_keywords/live": 0.05,
@@ -25,8 +26,8 @@ ESTIMATE = {
     "dataforseo_labs/google/domain_intersection/live": 0.02,
     "backlinks/summary/live": 0.03,
     "backlinks/bulk_referring_domains/live": 0.03,
-    "serp/google/organic/live/advanced": 0.005,
-    "ai_optimization/llm_mentions/search/live": 0.12,
+    "serp/google/organic/live/advanced": 0.007,
+    "ai_optimization/llm_mentions/search_mentions/live": 0.13,
 }
 # Platforms that "compete" with everyone in the rankings but are not business rivals.
 PLATFORMS = {
@@ -114,12 +115,13 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
         log("DATAFORSEO_USERNAME or DATAFORSEO_PASSWORD not found: full mode skipped.")
         return out
     L = {"location_code": loc, "language_code": lang}
+    ORGANIC = {"item_types": ["organic"]}  # the Labs default also returns paid ads, which are not rankings
 
     log("DataForSEO: visibility overview, rankings, competitors, backlinks")
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_over = pool.submit(dfs.post, "dataforseo_labs/google/domain_rank_overview/live", {"target": domain, **L})
-        f_rank = pool.submit(dfs.post, "dataforseo_labs/google/ranked_keywords/live", {"target": domain, **L, "limit": 200, "order_by": ["keyword_data.keyword_info.search_volume,desc"]})
-        f_comp = pool.submit(dfs.post, "dataforseo_labs/google/competitors_domain/live", {"target": domain, **L, "limit": 20, "exclude_top_domains": True})
+        f_rank = pool.submit(dfs.post, "dataforseo_labs/google/ranked_keywords/live", {"target": domain, **L, **ORGANIC, "limit": 200, "order_by": ["keyword_data.keyword_info.search_volume,desc"]})
+        f_comp = pool.submit(dfs.post, "dataforseo_labs/google/competitors_domain/live", {"target": domain, **L, **ORGANIC, "limit": 20, "exclude_top_domains": True})
         f_back = pool.submit(dfs.post, "backlinks/summary/live", {"target": domain, "include_subdomains": True})
         over, rank, comp, back = f_over.result(), f_rank.result(), f_comp.result(), f_back.result()
 
@@ -128,6 +130,8 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     ranked = []
     for it in (rank or {}).get("items") or []:
         se = (it.get("ranked_serp_element") or {}).get("serp_item") or {}
+        if se.get("type", "organic") != "organic":
+            continue
         ranked.append(keyword_row(it) | {"position": se.get("rank_group"), "url": se.get("url"), "etv": se.get("etv")})
     out["ranked"] = ranked
     out["ranked_total"] = (rank or {}).get("total_count")
@@ -157,7 +161,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     if seeds:
         jobs["ideas"] = ("dataforseo_labs/google/keyword_ideas/live", {"keywords": seeds, **L, "limit": 40})
     for i, r in enumerate(rivals[:2]):
-        jobs[f"gap{i}"] = ("dataforseo_labs/google/domain_intersection/live", {"target1": r, "target2": domain, "intersections": False, **L, "limit": 30,
+        jobs[f"gap{i}"] = ("dataforseo_labs/google/domain_intersection/live", {"target1": r, "target2": domain, "intersections": False, **L, **ORGANIC, "limit": 30,
                                                                               "order_by": ["keyword_data.keyword_info.search_volume,desc"], "filters": ["first_domain_serp_element.rank_group", "<=", 20]})
     with ThreadPoolExecutor(max_workers=4) as pool:
         res = dict(zip(jobs, pool.map(lambda j: dfs.post(*j), jobs.values())))
@@ -171,7 +175,10 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
                 ideas.append(row)
     for i, r in enumerate(rivals[:2]):
         for it in (res.get(f"gap{i}") or {}).get("items") or []:
-            row = keyword_row(it) | {"source": f"gap vs {r}", "rival_position": ((it.get("first_domain_serp_element") or {}).get("rank_group"))}
+            element = it.get("first_domain_serp_element") or {}
+            if element.get("type", "organic") != "organic":
+                continue
+            row = keyword_row(it) | {"source": f"gap vs {r}", "rival_position": element.get("rank_group")}
             if row["keyword"] and norm_kw(row["keyword"]) not in seen:
                 seen.add(norm_kw(row["keyword"]))
                 ideas.append(row)
@@ -185,7 +192,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     serp_jobs = [("serp/google/organic/live/advanced", {"keyword": k, **L, "depth": 10, "load_async_ai_overview": True}) for k in targets]
     with ThreadPoolExecutor(max_workers=5) as pool:
         serp_res = list(pool.map(lambda j: dfs.post(*j), serp_jobs))
-        f_ment = pool.submit(dfs.post, "ai_optimization/llm_mentions/search/live", {"target": [{"domain": domain}], "limit": 20})
+        f_ment = pool.submit(dfs.post, "ai_optimization/llm_mentions/search_mentions/live", {"target": [{"domain": domain}], **L, "limit": 20})
         ment = f_ment.result()
     serps = []
     for kw, r in zip(targets, serp_res):

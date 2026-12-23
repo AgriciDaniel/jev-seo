@@ -94,8 +94,8 @@ those competitors, keyword ideas, suggestions and gaps, live Google results
 for the top keywords (including whether AI Overviews cite the site), and
 mentions in AI answers. Jev then judges every keyword's relevance, drops
 searches for other brands, and maps each keeper to the page that should
-own it (or says a new page is needed). DataForSEO is paid per call, about
-0.30 USD for one site, with a hard `--dfs-budget` cap (default 1.00 USD).
+own it (or says a new page is needed). DataForSEO is paid per call, up to about
+0.36 USD for one site, with a hard `--dfs-budget` cap (default 1.00 USD).
 Use it when the user asks for the full version, rankings, keywords,
 competitors or backlinks; tell them the expected cost first. Default the
 market to the United States (`--location-code 2840 --language en`) unless
@@ -124,7 +124,7 @@ written narrative.
 | `--no-jev` | off | Rules and PageSpeed only. |
 | `--psi-pages` | 3 | Homepage plus the pages Jev judged most important. |
 | `--no-psi` | off | Skip PageSpeed Insights. |
-| `--full` | off | Add DataForSEO (paid per call, about 0.30 USD a site). |
+| `--full` | off | Add DataForSEO (paid per call, up to about 0.36 USD a site). |
 | `--dfs-budget` | 1.00 | Hard DataForSEO spend cap in USD. |
 | `--location-code`, `--language` | 2840, en | DataForSEO market. |
 | `--reuse-dfs` | none | Reuse DataForSEO data from an earlier audit folder of the same site. |
