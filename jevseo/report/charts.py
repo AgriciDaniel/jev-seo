@@ -117,8 +117,10 @@ def gauge(cs: ChartSet, value: int | None, grade: str, partial: bool = False) ->
     else:
         ax.add_patch(Wedge((0, 0), 1, 90 - 360 * value / 100, 90, width=0.16, color=MAGENTA))
         ax.text(0, 0.08, f"{value}", ha="center", va="center", fontsize=40, fontweight="bold", color=INK)
-        ax.text(0, -0.38, f"grade {grade}  ·  out of 100", ha="center", va="center", fontsize=8.5, color=INK2)
-    if partial and value is not None:
+        ax.text(0, -0.38, "out of 100" if grade == "incomplete" else f"grade {grade}  ·  out of 100", ha="center", va="center", fontsize=8.5, color=INK2)
+    if grade == "incomplete":
+        ax.text(0, -0.56, "grade incomplete", ha="center", va="center", fontsize=7.5, fontweight="bold", color=STATUS["critical"])
+    elif partial and value is not None:
         ax.text(0, -0.58, "partial audit", ha="center", va="center", fontsize=8.5, fontweight="bold", color=STATUS["critical"])
     ax.set_xlim(-1.05, 1.05)
     ax.set_ylim(-1.05, 1.05)

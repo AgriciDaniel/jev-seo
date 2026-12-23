@@ -962,6 +962,8 @@ class IncompleteScoreTests(unittest.TestCase):
         out = build(tmp, ["pdf", "xlsx", "md"], log=lambda *_: None)
         page = (tmp / "report.html").read_text(encoding="utf-8")
         self.assertIn("grade incomplete", page)
+        self.assertNotIn("grade incomplete  \u00b7  out of 100", page, "the long label ran into the ring of the gauge")
+        self.assertGreaterEqual(page.count("grade incomplete"), 3, "gauge, tile and summary")
         self.assertIn("(grade incomplete)", out["md"].read_text(encoding="utf-8"))
         self.assertIn("incomplete", load_workbook(out["xlsx"])["Summary"]["B5"].value)
         self.assertIn("(incomplete)", cli.digest(data).split("\n")[2])
