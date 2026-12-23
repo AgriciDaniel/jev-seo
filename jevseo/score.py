@@ -10,6 +10,7 @@ from statistics import mean
 from urllib.parse import urlparse
 
 from jevseo.checks import CATEGORIES, SEVERITY_WEIGHT, SRC, html_pages, unread_pages, unread_reason
+from jevseo.dfs import OVERVIEW
 
 DEDUCT = {"critical": 25, "high": 12, "medium": 6, "low": 2, "info": 0}
 CATEGORY_WEIGHT = {"crawl": 20, "onpage": 15, "content": 20, "links": 10, "structured": 8, "ai": 12, "performance": 10, "security": 5, "visibility": 15}
@@ -265,6 +266,15 @@ def weighted_mean(pairs: list[tuple[float, float]]) -> float | None:
     return sum(v * x for v, x in pairs) / w if w else None
 
 
+def no_overview_reason(ledger: dict) -> str:
+    """Why a --full audit has no ranking overview: the call failed, the budget cap skipped it, or it found nothing."""
+    if any(e.startswith(OVERVIEW + ":") for e in ledger.get("errors") or []):
+        return "the DataForSEO ranking call failed; the error is in the ledger in audit.json"
+    if ledger.get("skipped_budget") and not any(c["endpoint"] == OVERVIEW for c in ledger.get("calls") or []):
+        return "the budget cap skipped the DataForSEO ranking call; raise --dfs-budget"
+    return "DataForSEO returned no ranking data for this site in this market"
+
+
 def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, dfs: dict | None = None) -> dict:
     pages = html_pages(crawl)
     n = len(pages)
@@ -316,8 +326,8 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
         notes["visibility"] = "DataForSEO rankings, keywords and backlinks, filtered by Jev relevance"
     else:
         cats["visibility"] = None
-        ran = dfs and dfs.get("available")
-        notes["visibility"] = "Not assessed: DataForSEO returned no ranking data for this site in this market" if ran else "Not assessed: run with --full (DataForSEO)"
+        # "available" only says that the keys are set, so the reason comes from the ledger of calls.
+        notes["visibility"] = "Not assessed: " + (no_overview_reason(dfs.get("ledger") or {}) if dfs and dfs.get("available") else "run with --full (DataForSEO)")
     jev_hit = {f["category"] for f in findings if f.get("origin") == "jev"}
     dfs_hit = {f["category"] for f in findings if f.get("origin") == "dataforseo"}
     for cat in cats:

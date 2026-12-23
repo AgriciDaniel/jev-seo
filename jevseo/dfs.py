@@ -16,9 +16,10 @@ import requests
 from jevseo.env import secret
 
 BASE = "https://api.dataforseo.com/v3/"
+OVERVIEW = "dataforseo_labs/google/domain_rank_overview/live"
 # Pre-dispatch estimates in USD, above the list price of the largest request made here (prices: references/facts.md).
 ESTIMATE = {
-    "dataforseo_labs/google/domain_rank_overview/live": 0.02,
+    OVERVIEW: 0.02,
     "dataforseo_labs/google/ranked_keywords/live": 0.05,
     "dataforseo_labs/google/competitors_domain/live": 0.02,
     "dataforseo_labs/google/keyword_suggestions/live": 0.02,
@@ -119,7 +120,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
 
     log("DataForSEO: visibility overview, rankings, competitors, backlinks")
     with ThreadPoolExecutor(max_workers=4) as pool:
-        f_over = pool.submit(dfs.post, "dataforseo_labs/google/domain_rank_overview/live", {"target": domain, **L})
+        f_over = pool.submit(dfs.post, OVERVIEW, {"target": domain, **L})
         f_rank = pool.submit(dfs.post, "dataforseo_labs/google/ranked_keywords/live", {"target": domain, **L, **ORGANIC, "limit": 200, "order_by": ["keyword_data.keyword_info.search_volume,desc"]})
         f_comp = pool.submit(dfs.post, "dataforseo_labs/google/competitors_domain/live", {"target": domain, **L, **ORGANIC, "limit": 20, "exclude_top_domains": True})
         f_back = pool.submit(dfs.post, "backlinks/summary/live", {"target": domain, "include_subdomains": True})

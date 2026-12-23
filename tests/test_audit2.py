@@ -198,6 +198,47 @@ class ReportDataTests(unittest.TestCase):
         self.assertIsNone(s["categories"]["visibility"])
         self.assertNotIn("run with --full", s["notes"]["visibility"])
 
+    def visibility_note(self, overview, others=(200, {"cost": 0.01, "tasks": [{"status_code": 20000, "result": None}]}), budget=1.0):
+        """The note after the real collect(). Only the HTTP call is replaced, by one answer for the overview and one for all other calls."""
+
+        def post(url, **kw):
+            status, body = overview if "domain_rank_overview" in url else others
+            return mock.Mock(status_code=status, json=lambda: body)
+
+        with mock.patch.object(dfs, "secret", lambda name: "x"), mock.patch.object(dfs.requests, "post", post):
+            data = dfs.collect("example.org", {"title": "Home"}, 2840, "en", budget, log=lambda *_: None)
+        self.assertTrue(data["available"], "only says that the keys are set")
+        self.assertIsNone(data["overview"])
+        site = base.crawl_fixture()
+        return score.score(site, [], base.judged_fixture(site), None, json.loads(json.dumps(data)))["notes"]["visibility"]
+
+    def test_the_note_tells_no_data_a_failed_call_and_the_budget_cap_apart(self):
+        empty = (200, {"cost": 0.01, "tasks": [{"status_code": 20000, "result": None}]})
+        error = (500, {"cost": 0, "tasks": [{"status_code": 50000, "status_message": "Internal Error"}]})
+        cases = [
+            ("no data", "returned no ranking data", {"overview": empty}),
+            ("no data, all other calls failed", "returned no ranking data", {"overview": empty, "others": error}),
+            ("call failed", "call failed", {"overview": error}),
+            ("all calls failed", "call failed", {"overview": error, "others": error}),
+            ("skipped by the cap", "budget cap", {"overview": empty, "budget": 0.0}),
+        ]
+        phrases = {"returned no ranking data", "call failed", "budget cap"}
+        for name, expected, args in cases:
+            with self.subTest(name):
+                note = self.visibility_note(**args)
+                self.assertEqual({phrase for phrase in phrases if phrase in note}, {expected}, note)
+
+    def test_a_cap_reached_after_the_overview_is_not_the_reason(self):
+        with mock.patch.object(dfs, "secret", lambda name: "x"), \
+                mock.patch.object(dfs.requests, "post", lambda url, **kw: mock.Mock(status_code=200, json=lambda: {"cost": 0.02, "tasks": [{"status_code": 20000, "result": None}]})):
+            client = dfs.DataForSEO(0.03)
+            client.post(dfs.OVERVIEW, {})
+            client.post("backlinks/summary/live", {})
+        self.assertEqual((client.ledger["requests"], client.ledger["skipped_budget"]), (1, 1))
+        site = base.crawl_fixture()
+        s = score.score(site, [], base.judged_fixture(site), None, base.dfs_fixture() | {"overview": None, "ledger": client.ledger})
+        self.assertIn("returned no ranking data", s["notes"]["visibility"])
+
 
 class EncodingTests(unittest.TestCase):
     """Files are UTF-8 whatever the system default is (cp1252 on Windows before Python 3.15)."""
