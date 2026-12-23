@@ -20,3 +20,19 @@ jobs:
         run: pip install -r requirements.txt
       - name: Offline tests
         run: python -m unittest discover -s tests -v
+  # Windows still defaults to cp1252 before Python 3.15, so this job catches missing encodings.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Pango for WeasyPrint
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm mingw-w64-ucrt-x86_64-pango
+          Add-Content $env:GITHUB_ENV "WEASYPRINT_DLL_DIRECTORIES=C:\msys64\ucrt64\bin"
+      - name: Python dependencies
+        run: pip install -r requirements.txt
+      - name: Offline tests
+        run: python -m unittest discover -s tests -v

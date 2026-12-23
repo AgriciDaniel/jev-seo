@@ -119,5 +119,37 @@ class ReportDataTests(unittest.TestCase):
         self.assertNotIn("run with --full", s["notes"]["visibility"])
 
 
+class EncodingTests(unittest.TestCase):
+    """Files are UTF-8 whatever the system default is (cp1252 on Windows before Python 3.15)."""
+
+    def run_without_utf8_default(self, code, *args):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LC_") and k not in ("LANG", "PYTHONUTF8")}
+        env |= {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "PYTHONPATH": str(REPO)}
+        return subprocess.run([sys.executable, "-X", "utf8=0", "-c", code, *args], capture_output=True, text=True, encoding="utf-8", timeout=100, env=env)
+
+    def test_reports_digest_and_rescore(self):
+        case = base.RenderTests()
+        self.addCleanup(case.doCleanups)
+        tmp, _ = case.build()
+        words = "Caf\u00e9 \u65e5\u672c\u8a9e"
+        data = json.loads((tmp / "audit.json").read_text(encoding="utf-8"))
+        data["pages"][0]["title"] = words
+        (tmp / "audit.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        narrative = {"executive_summary": [words], "strengths": [], "risks": [], "plan": []}
+        (tmp / "narrative.json").write_text(json.dumps(narrative, ensure_ascii=False), encoding="utf-8")
+        out = self.run_without_utf8_default("import sys; from jevseo import cli; cli.main(['rescore', sys.argv[1]]); cli.main(['render', sys.argv[1]])", str(tmp))
+        self.assertEqual(out.returncode, 0, out.stderr[-600:])
+        for name in ("report.md", "report.html", "digest.md"):
+            self.assertIn(words, (tmp / name).read_text(encoding="utf-8"), name)
+
+    def test_env_file(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "keys.env").write_text("# cl\u00e9s\nJEVSEO_TEST_VALUE=\u00e9t\u00e9\n", encoding="utf-8-sig")
+        code = "import os, sys; os.environ['JEVSEO_ENV_FILE'] = sys.argv[1]; from jevseo.env import secret; print(ascii(secret('JEVSEO_TEST_VALUE')))"
+        out = self.run_without_utf8_default(code, str(tmp / "keys.env"))
+        self.assertEqual(out.stdout.strip(), ascii("\u00e9t\u00e9"), out.stderr[-600:])
+
+
 if __name__ == "__main__":
     unittest.main()
