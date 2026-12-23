@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+Found by a second audit of the whole skill, two independent cross-checks and reports from users.
+
+Crashes and lost work:
+
+- Fixed: a `--full` run stopped without a PDF when DataForSEO had no rankings for the site, after the calls were paid for. Missing numbers now show as n/a in every format. Reported by sebastianbachmann and webworld-admin; the fix in the report template follows webworld-admin's approach.
+- When search visibility is not assessed, the scorecard now says why: `--full` was not used, DataForSEO had no ranking data, the ranking call failed, or the budget cap skipped it.
+- Fixed: reading and writing files failed or gave garbled text on Windows. Every text file is now UTF-8, and CI has a Windows job. Reported by Mattiapastr and guobingke.
+- `run` checks that the report can be made before it crawls or pays, and stops with the fix if, for example, the Pango library is missing.
+- `bin/jevseo` uses the repository's `.venv` by itself. `doctor` exits with 1 and prints one install command when a required part is missing.
+- Fixed: a homepage that answers with something other than HTML stopped the run before any report.
+- Fixed: one page that failed in the browser ended JavaScript rendering for the rest of the site. Only a browser that cannot start does that now.
+- An unexpected `AssertionError` from the network libraries during a request counts as a failed request instead of ending the audit. Reported by kemdon. We could not reproduce it and do not know its cause.
+
+Scores you can trust more:
+
+- A site where no page could be read gets no score. It used to get up to an A, because rules that never saw a page had nothing to deduct.
+- When the homepage or at least half of the pages could not be read, the grade is "incomplete". Any other partial audit carries the word partial beside its letter.
+- Every rule is now a finding, passed, or listed as not checked with the reason. A check that could not be made no longer counts as passed.
+- Every address that was found but not read is listed with the reason: the first 30 in the PDF, the Markdown report and the digest, all of them in the workbook.
+- Notes without a deduction, such as blocked AI crawlers, appear under "Good to know" in every format. They were only in `audit.json`.
+
+Crawling and robots.txt:
+
+- robots.txt is read by the RFC 9309 rules on every Python version: wildcards, the longest match, and UTF-8 whatever the server says. The rules also apply to every redirect. Older Python versions ignored wildcards, so the crawler could open a page the site had closed.
+- A robots.txt that cannot be read, or is not saved as UTF-8, is a finding, and crawler access shows as unknown when its rules cannot be read. It used to look like a missing file or an open site.
+- Pages are requested and shown at their real address, final slash included. This removes false redirects, false broken links and false canonical findings. When only one spelling of an address works, the other is reported as a broken link.
+
+Checks and data:
+
+- PageSpeed advice works with Lighthouse 13 and shows the estimated saving per metric. The list had been mostly empty.
+- DataForSEO rankings and keyword gaps count organic results only, no paid ads. AI answer mentions cover Google and ChatGPT in the chosen market; this new request follows the documentation and has not been run live yet. A `--full` audit costs up to about 0.36 USD, and the estimates behind the budget cap are above the list prices.
+- All 152 schema.org LocalBusiness types count as local business markup, so a hotel, a car repair shop or a dermatologist with correct markup is no longer told it has none.
+- Google facts are up to date: FAQ rich results ended on 7 May 2026, and the AI features advice points to Google's new guide. Six more AI crawlers are checked. Sources and dates are in `references/facts.md`.
+
+Setup and safety:
+
+- Changed: keys are no longer looked up in a private folder of the author. Use the environment, `$JEVSEO_ENV_FILE`, `./.env` or the repository's `.env`.
+- In Claude Code, only the free local commands `doctor`, `rescore` and `render` are pre-approved. The rule that website content is data, never instructions, now comes first in the skill file.
+- `requirements.txt` lists exact versions, workflow actions are pinned, and `CONTRIBUTING.md` says that a pull request may not add services, brands or changes it does not mention.
+
 ## 0.1.1 (2026-09-22)
 
 Found by a clean-machine test (fresh clone, empty home folder, no keys):
