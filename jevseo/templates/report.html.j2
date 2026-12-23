@@ -54,7 +54,7 @@
   <h2>What matters most on {{ domain }}</h2>
   {% for para in narrative.executive_summary %}<p class="lede">{{ para }}</p>{% endfor %}
   <div class="tiles">
-    <div class="tile">{% if scores.overall is none %}<div class="v">n/a</div><div class="l">No score: nothing could be read</div>{% else %}<div class="v">{{ scores.overall }}<span class="small muted">/100</span></div><div class="l">overall score, grade {{ scores.grade }}</div>{% endif %}</div>
+    <div class="tile">{% if scores.overall is none %}<div class="v">n/a</div><div class="l">No score: nothing could be read</div>{% else %}<div class="v">{{ scores.overall }}<span class="small muted">/100</span></div><div class="l">overall score, grade {{ grade_text }}</div>{% endif %}</div>
     <div class="tile"><div class="v">{{ p1_count }}</div><div class="l">fix-first actions</div></div>
     <div class="tile"><div class="v">{{ quick_wins | length }}</div><div class="l">quick wins</div></div>
     <div class="tile jev"><div class="v">{{ decisive_share }}%</div><div class="l">Jev answers decisive</div></div>

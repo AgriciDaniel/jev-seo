@@ -850,5 +850,91 @@ class RepoHygieneTests(unittest.TestCase):
         self.assertIn("facts.md", text)
 
 
+class IncompleteScoreTests(unittest.TestCase):
+    """A score built from a fraction of the pages says so and carries no letter grade."""
+
+    PERF = {"runs": [{"url": "x", "strategy": "mobile", "scores": {"performance": 99}, "field_url": None, "field_origin": None, "opportunities": [], "lab": {}}]}
+
+    def audit(self, home, bad, n_bad, n_ok, judged=True):
+        """Homepage status, status of the other bad pages, how many of them, how many good pages."""
+        paths = [f"b{i}" for i in range(n_bad)] + [f"ok{i}" for i in range(n_ok)]
+
+        def respond(path):
+            if path == "/robots.txt":
+                return 404, {}, ""
+            if path == "/sitemap.xml":
+                return 200, {"content-type": "application/xml"}, "<urlset>" + "".join(f"<url><loc>{site.url}{p}</loc></url>" for p in paths) + "</urlset>"
+            status = home if path == "/" else bad if path.startswith("/b") else 200 if path.startswith("/ok") else 404
+            return html(f"Good page title {path}") if status == 200 else (status, {"content-type": "text/html"}, "denied")
+
+        site = LocalSite(self, respond)
+        out = site.crawl()
+        out |= {"https": True, "probes": out["probes"] | {"http_to_https": True}}
+        good = {k: base.answer("score", 0.9) for k in ("helpfulness", "specificity", "trust", "citable", "answer_first")} | {"importance": base.answer("score", 0.5), "page_type": base.answer("choice", "other")}
+        jev = NO_JEV | {"available": True, "pages": {p["url"]: good for p in checks.html_pages(out)}}
+        data = audit_data(out, self.PERF)
+        if not judged:
+            return data
+        data["jev"], data["scores"] = jev, score.score(out, data["findings"], jev, self.PERF)
+        return data
+
+    def test_unread_homepage_or_half_the_pages_gets_no_letter(self):
+        cases = {"homepage 403, one page read": (403, 403, 0, 1), "homepage 503, three read": (503, 503, 0, 3), "202 challenge on 5 of 6": (202, 202, 4, 1),
+                 "405 on 5 of 6": (405, 405, 4, 1), "homepage 404": (404, 404, 0, 3), "exactly half": (200, 403, 2, 1)}
+        for name, case in cases.items():
+            with self.subTest(name):
+                s = self.audit(*case)["scores"]
+                self.assertEqual(s["grade"], "incomplete")
+                self.assertTrue(any("could not be read" in reason for reason in s["partial"]), s["partial"])
+
+    def test_reasons_name_the_homepage_and_the_answers(self):
+        reasons = " ".join(self.audit(202, 403, 2, 3)["scores"]["partial"])
+        self.assertIn("the homepage could not be read (HTTP 202)", reasons)
+        self.assertIn("3 of 6 pages could not be read (HTTP 202, HTTP 403)", reasons)
+
+    def test_a_few_unread_pages_keep_the_letter_but_are_partial(self):
+        s = self.audit(200, 500, 1, 4)["scores"]
+        self.assertIn(s["grade"], "ABCDF")
+        self.assertTrue(any("1 of 6 pages could not be read (HTTP 500)" in reason for reason in s["partial"]), s["partial"])
+
+    def test_plain_404_pages_are_findings_not_gaps(self):
+        s = self.audit(200, 404, 4, 1)["scores"]
+        self.assertIn(s["grade"], "ABCDF")
+        self.assertEqual(s["partial"], [])
+
+    def test_one_page_without_javascript_is_enough_to_say_so(self):
+        site = base.crawl_fixture()
+        checks.html_pages(site)[0]["unrendered"] = True
+        self.assertTrue(any("1 of 4 pages need JavaScript" in r for r in audit_data(site)["scores"]["partial"]))
+
+    def test_every_format_shows_it_next_to_the_score(self):
+        from jevseo.report import build
+        from openpyxl import load_workbook
+
+        data = self.audit(403, 403, 0, 1, judged=False)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
+        out = build(tmp, ["pdf", "xlsx", "md"], log=lambda *_: None)
+        page = (tmp / "report.html").read_text(encoding="utf-8")
+        self.assertIn("grade incomplete", page)
+        self.assertIn("(grade incomplete)", out["md"].read_text(encoding="utf-8"))
+        self.assertIn("incomplete", load_workbook(out["xlsx"])["Summary"]["B5"].value)
+        self.assertIn("(incomplete)", cli.digest(data).split("\n")[2])
+        self.assertIn("No grade: the homepage could not be read (HTTP 403)", page, "the automatic summary leads with it")
+
+    def test_a_letter_from_a_partial_audit_is_marked_beside_it(self):
+        from jevseo.report import build
+
+        data = self.audit(200, 500, 1, 4, judged=False)
+        letter = data["scores"]["grade"]
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
+        md = build(tmp, ["md"], log=lambda *_: None)["md"].read_text(encoding="utf-8")
+        self.assertIn(f"(grade {letter}, partial)", md)
+        self.assertIn(f"({letter}, partial)", cli.digest(data).split("\n")[2])
+
+
 if __name__ == "__main__":
     unittest.main()

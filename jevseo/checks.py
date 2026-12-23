@@ -171,6 +171,10 @@ def robots_unreachable(robots: dict) -> bool:
     return st is None or st == 429 or st >= 500
 
 
+def answers(pages: list[dict]) -> str:
+    return ", ".join(sorted({f"HTTP {p['status']}" if p.get("status") else p.get("error") or "no answer" for p in pages})) or "no answer"
+
+
 def unread_reason(crawl: dict) -> str | None:
     """Why there is nothing to score: not one page could be read. None when at least one was."""
     if html_pages(crawl):
@@ -178,8 +182,25 @@ def unread_reason(crawl: dict) -> str | None:
     tried = [p for p in crawl["pages"] if p.get("kind") != "redirect"]
     if tried and all(p.get("error") == "blocked by robots.txt" for p in tried):
         return "robots.txt does not allow this audit to read any page"
-    answers = sorted({f"HTTP {p['status']}" if p.get("status") else p.get("error") or "no answer" for p in tried})
-    return f"no page could be read ({', '.join(answers) or 'no answer'})"
+    return f"no page could be read ({answers(tried)})"
+
+
+def unread_pages(crawl: dict) -> tuple[list[str], bool]:
+    """Reasons why the score covers only part of the site, and whether that part is too small for a grade:
+    the homepage is missing or at least half of the pages are."""
+    reasons, home = [], crawl["final_url"]
+    home_read = any(p["url"] == home for p in html_pages(crawl))
+    if not home_read:
+        rec = [p for p in crawl["pages"] if p["url"] == home]
+        why = "not an HTML page" if any(p.get("status") == 200 for p in rec) else answers(rec)
+        reasons.append(f"the homepage could not be read ({why})")
+    # A plain 404 or 410 is an answer about the page and a finding. Anything else but 200 hides the page:
+    # refusals, server errors, and the 202 or 405 that bot walls send. Pages closed by robots.txt were not tried.
+    tried = [p for p in crawl["pages"] if p.get("kind") != "redirect" and p.get("error") != "blocked by robots.txt"]
+    unread = [p for p in tried if p.get("status") not in (200, 404, 410)]
+    if unread:
+        reasons.append(f"{len(unread)} of {len(tried)} pages could not be read ({answers(unread)}), so the score describes only the rest")
+    return reasons, not home_read or len(unread) >= len(tried) / 2
 
 
 def indexable(p: dict) -> bool:

@@ -126,7 +126,9 @@ def audit(args) -> Path:
 def score_text(s: dict) -> str:
     if s["overall"] is None:
         return f"no score: {s['unread']}"
-    return f"score {s['overall']} ({s['grade']}{', partial' if s.get('partial') else ''})"
+    from jevseo.score import grade_text
+
+    return f"score {s['overall']} ({grade_text(s)})"
 
 
 def perf_findings(perf: dict | None) -> list[dict]:
@@ -164,13 +166,14 @@ def digest(d: dict) -> str:
     """Compact, evidence-only brief for the lead agent writing the narrative."""
     from jevseo import checks
     from jevseo.psi import savings_text
+    from jevseo.score import grade_text
 
     s, j = d["scores"], d["jev"]
     pages = [p for p in d["pages"] if p.get("kind") == "page" and p.get("status") == 200]
     lines = [
         f"# Digest: {d['site']['domain']}",
         f"Audited {d['run']['finished_at']}. Pages fetched: {len(d['pages'])}; HTML pages: {len(pages)}.",
-        (f"NO SCORE: {s['unread']}. Say so first in the narrative and call no area good: nothing was assessed. " if s["overall"] is None else f"Overall {s['overall']} ({s['grade']}). ") + ", ".join(f"{s['category_names'][c]} {v if v is not None else 'n/a'}" for c, v in s["categories"].items()),
+        (f"NO SCORE: {s['unread']}. Say so first in the narrative and call no area good: nothing was assessed. " if s["overall"] is None else f"Overall {s['overall']} ({grade_text(s)}). ") + ", ".join(f"{s['category_names'][c]} {v if v is not None else 'n/a'}" for c, v in s["categories"].items()),
         f"Caps: {'; '.join(s['caps']) or 'none'}. Completeness: {s['completeness']}",
         f"PARTIAL AUDIT: {'; '.join(s['partial'])}. Say so in the narrative." if s.get("partial") else "Full assessment: Jev and PageSpeed both available.",
     ]

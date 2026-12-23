@@ -71,7 +71,8 @@ free. `audit` and `run` crawl a site and spend credit, so they are not.
    `audit.json` only to check a specific fact.
    If it starts with `NO SCORE`, no page could be read (a bot wall, a
    login, robots.txt). Lead the report with that, call no area good, and
-   do not try to get around the block.
+   do not try to get around the block. If the grade is `incomplete`, say
+   first which pages could not be read, and do not call the score good.
 5. **Review before writing.** Spot-check each P1 and any surprising
    finding against its evidence (fetch the URL if needed). If a finding is
    a false positive, say so in the narrative rather than hiding it, and

@@ -33,8 +33,12 @@ homepage URL
   reliable HTTPS caps at 60.
 - No score at all when not one page could be read (for example 403 on
   every URL): grade "n/a", every area "not assessed", no rule listed as
-  passed. When more than half of the pages were refused, the audit is
-  partial and says how many.
+  passed.
+- Every page that was tried and not read makes the audit partial, with the
+  number and the answers. Only 200, 404 and 410 count as an answer about the
+  page; 202 and 405 are what some bot walls send. When the homepage is one
+  of them, or at least half of the pages are, the grade is "incomplete"
+  instead of a letter.
 - Impact: severity weight (10, 6, 3, 1) x (0.6 + 0.4 x reach) x (0.6 + 0.8
   x highest Jev importance of the affected pages), scaled so the top
   action is 100.

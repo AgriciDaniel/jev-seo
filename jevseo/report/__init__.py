@@ -11,6 +11,7 @@ from pathlib import Path
 from statistics import mean
 from urllib.parse import urlparse
 
+from jevseo import checks
 from jevseo.parse import normalize_url
 from jevseo.report import charts
 
@@ -88,6 +89,7 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
 
     # Only citable facts count; per-page probabilities are too numerous to prove anything.
     sc = data["scores"]
+    walk(sc.get("partial"))
     walk([sc["overall"], list(sc["categories"].values()), sc["weights"]])
     walk([[a["impact"], a["count"], a["evidence"], a["title"]] for a in data["actions"]])
     for a in (data["jev"].get("site") or {}).values():
@@ -148,8 +150,11 @@ def auto_narrative(d: dict) -> dict:
             "author": "Automatic summary (no lead-agent narrative was written)",
             "automatic": True,
         }
-    summary = (
-        f"{d['site']['domain']} scores {s['overall']} out of 100 (grade {s['grade']}) across {len(cats)} scored areas. "
+    from jevseo.score import grade_text
+
+    lead = f"No grade: {'; '.join(checks.unread_pages(d['site'] | {'pages': d['pages']})[0])}. " if s["grade"] == "incomplete" else ""
+    summary = lead + (
+        f"{d['site']['domain']} scores {s['overall']} out of 100 (grade {grade_text(s)}) across {len(cats)} scored areas. "
         f"The strongest areas are {', '.join(lower(names[c]) for c in best)}; the weakest are {', '.join(lower(names[c]) for c in worst)}. "
         f"The audit produced {len(acts)} actions, {len(p1)} of them marked fix first and {len(quick)} quick wins."
     )
@@ -304,12 +309,14 @@ def view_model(d: dict, folder: Path) -> dict:
     robots = site["robots"]
     from jevseo.checks import good_to_know, robots_unreachable, unrendered_note
     from jevseo.psi import savings_text
+    from jevseo.score import grade_text
 
     robots_text = f"could not be read ({robots['status'] or 'no answer'})" if robots_unreachable(robots) else "found" if robots["present"] else "missing"
     return {
         "d": d,
         "robots_text": robots_text,
         "actions_note": ACTIONS_NOTE,
+        "grade_text": grade_text(s),
         "good_to_know": good_to_know(d["findings"]),
         "render_note": unrendered_note(site.get("render") or {}),
         "domain": domain,

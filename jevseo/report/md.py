@@ -43,7 +43,7 @@ def write_md(vm: dict, path: Path) -> Path:
     if s["overall"] is None:
         add(f"**No score:** {s['unread']}. Nothing on the site was assessed.\n")
     else:
-        add(f"**Overall score: {s['overall']}/100 (grade {s['grade']})**" + (f". {'; '.join(s['caps'])}" if s["caps"] else "") + "\n")
+        add(f"**Overall score: {s['overall']}/100 (grade {vm['grade_text']})**" + (f". {'; '.join(s['caps'])}" if s["caps"] else "") + "\n")
     if s.get("partial") and s["overall"] is not None:
         add(f"> **Partial audit:** {'; '.join(s['partial'])}. The overall score covers only the areas that were assessed.\n")
     add(img(vm, "gauge", "Overall score"))
