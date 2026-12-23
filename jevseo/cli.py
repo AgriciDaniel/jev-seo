@@ -211,7 +211,13 @@ def digest(d: dict) -> str:
     if skipped:
         lines.append("\n## Not checked, or only in part (never call these fine)")
         lines += [f"- {titles}: {reason}" for titles, reason in skipped]
-    lines.append("\n## No issue detected by rule")
+    site_pages = d["site"] | {"pages": d["pages"]}
+    unread, n = checks.not_read(site_pages), len(checks.html_pages(site_pages))
+    note = checks.not_read_lines(site_pages)
+    if note:
+        lines.append("\n## Not read (nothing here was checked, so earlier findings on these pages may be missing)")
+        lines += [f"- {line}" for line in note]
+    lines.append("\n## No issue detected by rule" + (f" (on the {n} page{'s that were' if n != 1 else ' that was'} read; {len(unread)} {'were' if len(unread) != 1 else 'was'} not, see Not read)" if unread else ""))
     lines.append(", ".join(d["passed_rules"]))
     perf = d.get("performance") or {}
     for r in perf.get("runs", []):

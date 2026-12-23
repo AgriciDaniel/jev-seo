@@ -98,6 +98,7 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
     for r in (data.get("performance") or {}).get("runs", []):
         walk([r.get("scores"), [m["p75"] for f in (r.get("field_url"), r.get("field_origin")) if f for m in f["metrics"].values()]])
         walk([o.get("savings") or o.get("savings_ms") for o in r.get("opportunities") or []])
+    walk([len(checks.not_read(data["site"] | {"pages": data["pages"]})), data["site"]["limits"].get("not_opened")])
     walk([[p.get("word_count"), p.get("inlinks"), p.get("depth")] for p in data["pages"]])
     walk([data["site"]["sitemaps"]["total_urls"], data["site"]["requests"], len(data["site"]["robots"]["ai_bots"]), data["site"]["probes"]["not_found_status"], data["site"]["probes"]["host_variant"]["status"]])
     home = next((p for p in data["pages"] if p.get("url") == data["site"]["final_url"]), {})
@@ -333,6 +334,9 @@ def view_model(d: dict, folder: Path) -> dict:
         "grade_text": grade_text(s),
         "good_to_know": good_to_know(d["findings"]),
         "not_checked": checks.not_checked_lines(site | {"pages": d["pages"]}, d["findings"]),
+        "not_read": checks.not_read(site | {"pages": d["pages"]}),
+        "not_read_lines": checks.not_read_lines(site | {"pages": d["pages"]}),
+        "not_opened": checks.not_opened_note(site),
         "probe_text": probe_text(site["probes"]),
         "render_note": unrendered_note(site.get("render") or {}),
         "domain": domain,

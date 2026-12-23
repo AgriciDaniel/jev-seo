@@ -256,13 +256,13 @@ class LocalSite:
 
     def __init__(self, case, respond):
         site = self
-        self.hits, self.gets = [], []
+        self.hits, self.gets, self.respond = [], [], respond
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 site.hits.append(self.path)
                 site.gets += [self.path] if self.command == "GET" else []
-                status, headers, body = respond(self.path)
+                status, headers, body = site.respond(self.path)
                 data = body if isinstance(body, bytes) else body.encode("utf-8")
                 self.send_response(status)
                 for k, v in headers.items():
@@ -1526,6 +1526,66 @@ class NotCheckedTests(unittest.TestCase):
         for name in ("html", "xlsx", "md"):
             self.assertNotRegex(texts[name], r"(?i)HTTP redirects to HTTPS:? (no|None)\b", name)
         self.assertNotIn("soft_404", texts["digest"].split("## No issue detected")[1].split("\n")[1])
+
+
+class NotReadTests(unittest.TestCase):
+    """Every format lists the pages that were not read, and why."""
+
+    crawl, path = TwoSpellingsTests.crawl, staticmethod(TwoSpellingsTests.path)
+    TABLE = {"/": '<a href="/shop">s</a><a href="/private/b">b</a><a href="/wall">w</a><a href="/api">j</a><a href="/login">l</a><a href="/gone">g</a>',
+             "/shop": (301, {"location": "/private/shop"}, ""), "/wall": (403, {"content-type": "text/html"}, "no"), "/api": (200, {"content-type": "application/json"}, "{}"),
+             "/login": (302, {"location": ""}, "")}
+
+    def data(self):
+        other = LocalSite(self, lambda path: html("Login page title")).url.replace("localhost", "127.0.0.1")
+        site = self.crawl(self.TABLE | {"/login": (302, {"location": other + "x"}, "")}, robots="User-agent: *\nDisallow: /private/\n")[0]
+        return site, audit_data(site.crawl())
+
+    def test_the_list(self):
+        site, data = self.data()
+        rows = {r["url"].replace(site.url, "/"): r["reason"] for r in checks.not_read(data["site"] | {"pages": data["pages"]})}
+        self.assertEqual(rows["/private/shop"], "closed by robots.txt (reached through " + site.url + "shop)")
+        self.assertEqual(rows["/private/b"], "closed by robots.txt")
+        self.assertEqual(rows["/wall"], "HTTP 403")
+        self.assertEqual(rows["/api"], "not an HTML page")
+        self.assertIn("another site", rows["/login"])
+        self.assertNotIn("/gone", rows, "a 404 was answered and is a finding")
+        self.assertNotIn("/", rows)
+
+    def test_every_format_shows_it(self):
+        _, data = self.data()
+        texts = ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}
+        for name, text in texts.items():
+            self.assertIn("Not read", text, name)
+            for part in ("/private/shop", "/private/b", "/wall", "/api", "/login", "closed by robots.txt", "HTTP 403", "not an HTML page"):
+                self.assertIn(part, text, f"{name}: {part}")
+
+    def test_the_passed_list_says_how_much_was_read(self):
+        _, data = self.data()
+        self.assertRegex(cli.digest(data), r"## No issue detected by rule \(on the 1 page that was read; 5 were not, see Not read\)")
+
+    def test_long_lists_are_cut_in_text_and_complete_in_the_workbook(self):
+        site = base.crawl_fixture()
+        site["pages"] += [{"url": f"https://example.org/closed/{i:02d}", "status": None, "error": "blocked by robots.txt", "depth": 1} for i in range(45)]
+        data = audit_data(site)
+        texts = ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}
+        self.assertIn("/closed/44", texts["xlsx"])
+        for name in ("md", "html", "digest"):
+            self.assertNotIn("/closed/44", texts[name])
+            self.assertIn("and 15 more", texts[name], name)
+
+    def test_addresses_beyond_the_page_cap_are_counted(self):
+        site = self.crawl({"/": "".join(f'<a href="/p{i}">p</a>' for i in range(9)) + '<a href="/f.pdf">f</a>', **{f"/p{i}": "" for i in range(9)}})[0]
+        out = site.crawl(max_pages=4)
+        self.assertEqual(out["limits"]["not_opened"], 6)
+        data = audit_data(out)
+        for name, text in (ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}).items():
+            self.assertIn("6 more addresses were found but not opened", text, name)
+
+    def test_a_site_read_in_full_has_no_such_list(self):
+        data = audit_data(self.crawl({"/": '<a href="/a">a</a>', "/a": ""})[0].crawl())
+        for name, text in (ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}).items():
+            self.assertNotIn("Not read", text, name)
 
 
 if __name__ == "__main__":

@@ -38,6 +38,10 @@ homepage URL
   passed.
 - A check that could not be made, or only in part, is listed as "not checked"
   with the reason in every format. It is never listed as passed.
+- Every address that was found and not read is listed with the reason in
+  every format: closed by robots.txt (also as the target of a redirect),
+  refused, no answer, not HTML, another site. Addresses over the page cap,
+  the depth or the time budget are only counted.
 - Every page that was tried and not read makes the audit partial, with the
   number and the answers. Only 200, 404 and 410 count as an answer about the
   page; 202 and 405 are what some bot walls send. When the homepage is one

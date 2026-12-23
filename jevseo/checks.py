@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from urllib.parse import urlparse
 
-from jevseo.parse import normalize_url
+from jevseo.parse import host_key, normalize_url
 
 G = "https://developers.google.com/search/docs/"
 SRC = {
@@ -533,6 +533,41 @@ def not_checked_lines(crawl: dict, findings: list[dict]) -> list[tuple[str, str]
     for rule, reason in not_checked(crawl, findings).items():
         by_reason[reason].append(RULES[rule][2])
     return [("; ".join(titles) if len(titles) <= 12 else f"{len(titles)} checks", reason) for reason, titles in by_reason.items()]
+
+
+def not_read(crawl: dict) -> list[dict]:
+    """Every page that was found and not read as a page, with the reason. A plain 404 or 410 was answered and is a finding."""
+    rows = []
+    read = {p["url"] for p in html_pages(crawl)}
+    listed = {p["url"] for p in crawl["pages"]}
+    for p in crawl["pages"]:
+        via = f" (reached through {p['reached_via']})" if p.get("reached_via") else ""
+        if p.get("kind") == "redirect":
+            host = urlparse(p.get("final_url") or p["url"]).netloc
+            if host_key(host) != host_key(crawl["domain"]):
+                rows.append({"url": p["url"], "reason": f"leads to another site, {host}"})
+        elif p.get("error") == "blocked by robots.txt":
+            rows.append({"url": p["url"], "reason": f"closed by robots.txt{via}"})
+        elif p["url"] not in read and p.get("status") not in (404, 410):
+            rows.append({"url": p["url"], "reason": ("not an HTML page" if p.get("status") == 200 else answers([p])) + via})
+    rows += [{"url": u, "reason": "leads to an address closed by robots.txt"} for u, st in crawl["link_status"].items() if st == "blocked" and u not in listed]
+    return rows
+
+
+def not_opened_note(crawl: dict) -> str | None:
+    limits = crawl["limits"]
+    n = limits.get("not_opened") or 0
+    if not n:
+        return None
+    why = [text for hit, text in ((limits.get("hit_page_cap"), "the page cap was reached"), (limits.get("hit_time_budget"), "the time budget ran out")) if hit]
+    return f"{n} more address{'es were' if n != 1 else ' was'} found but not opened ({' and '.join(why) or 'too deep, or one of many parameter addresses'})"
+
+
+def not_read_lines(crawl: dict, limit: int = 30) -> list[str]:
+    """The same list as text, cut after `limit` pages. The workbook has all of them."""
+    rows, note = not_read(crawl), not_opened_note(crawl)
+    lines = [f"{r['url']}: {r['reason']}" for r in rows[:limit]]
+    return lines + ([f"and {len(rows) - limit} more, all in the workbook"] if len(rows) > limit else []) + ([note] if note else [])
 
 
 def passed_rules(findings: list[dict], crawl: dict | None = None) -> list[str]:

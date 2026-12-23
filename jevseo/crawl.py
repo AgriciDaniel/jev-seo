@@ -539,11 +539,15 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         p["inlinks"] = inlinks.get(u, 0)
         p["inlink_anchors"] = sorted(set(anchors.get(u, [])))[:15]
 
+    known = in_sitemap | {key(l["url"]) for p in pages.values() for l in p.get("links_internal", [])}
+    not_opened = sum(1 for u in known - set(pages) if not SKIP_EXT.search(urlparse(u).path))
     # From here on every reference to a page uses its one real address; broken spellings keep their own.
     sitemaps["urls"] = [address(u) for u in sitemaps["urls"]]
     listed = set(sitemaps["urls"])
     for p in pages.values():
         p["url"] = real.get(p["url"], p["url"])
+        if "reached_via" in p:
+            p["reached_via"] = real.get(p["reached_via"], p["reached_via"])
         if "in_sitemap" in p:
             p["in_sitemap"] = p["url"] in listed
         for link in p.get("links_internal", []):
@@ -569,5 +573,5 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         "render": {"mode": render_mode, "browser_available": renderer.available if renderer else None, "homepage_rendered": home_rec.get("rendered", False),
                    "unrendered": unrendered, "reason": render_reason(renderer) if unrendered else None},
         "requests": fetcher.requests,
-        "limits": {"max_pages": max_pages, "max_depth": max_depth, "time_budget_s": time_budget, "hit_page_cap": hit_cap, "hit_time_budget": hit_time},
+        "limits": {"max_pages": max_pages, "max_depth": max_depth, "time_budget_s": time_budget, "hit_page_cap": hit_cap, "hit_time_budget": hit_time, "not_opened": not_opened},
     }

@@ -187,6 +187,11 @@ def write_md(vm: dict, path: Path) -> Path:
         add("## Not checked, or only in part\n")
         add("\n".join(f"- **{titles}:** {reason}" for titles, reason in vm["not_checked"]) + "\n")
 
+    if vm["not_read_lines"]:
+        add("## Not read\n")
+        add("Nothing on these pages was checked, so a missing finding does not mean that they are fine.\n")
+        add("\n".join(f"- {line}" for line in vm["not_read_lines"]) + "\n")
+
     add("## Method and limits\n")
     add("- Area score: 100 minus, per finding, severity amount (critical 25, high 12, medium 6, low 2) × (0.5 + 0.5 × share of pages affected). Content and AI readiness blend 70% Jev judgment with 30% rules. Performance blends 50% Lighthouse mobile with 50% crawl observations.")
     add("- Overall: weighted mean of scored areas; unscored areas are excluded, never zero.")

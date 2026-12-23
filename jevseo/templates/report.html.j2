@@ -333,6 +333,14 @@
   <table><tr><th>Check</th><th>Why</th></tr>{% for titles, reason in not_checked %}<tr><td>{{ titles }}</td><td>{{ reason }}</td></tr>{% endfor %}</table>
 </section>
 {% endif %}
+{% if not_read_lines %}
+<section class="section">
+  <div class="kicker">Appendix</div>
+  <h2>Not read</h2>
+  <p>Nothing on these pages was checked, so a missing finding does not mean that they are fine.</p>
+  <ul>{% for line in not_read_lines %}<li class="url">{{ line }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 <section class="section">
   <div class="kicker">Appendix</div>
   <h2>Method, sources and limits</h2>

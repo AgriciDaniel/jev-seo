@@ -248,6 +248,12 @@ def write_xlsx(vm: dict, path: Path) -> Path:
     facts += [[f"Good to know: {f['title']}", f"{f['evidence']}. {f['fix']}"] for f in vm["good_to_know"]]
     table(wt, ["Check", "Value"], facts, [34, 90])
 
+    # ---------------- Not read
+    if vm["not_read_lines"]:
+        wn = wb.create_sheet("Not read")
+        rows = [[r["url"], r["reason"]] for r in vm["not_read"]] + ([["Other addresses", vm["not_opened"]]] if vm["not_opened"] else [])
+        table(wn, ["Not read, so not checked", "Why"], rows, [80, 70])
+
     # ---------------- Performance
     wf = wb.create_sheet("Performance")
     prow = []
