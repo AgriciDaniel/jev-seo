@@ -606,5 +606,46 @@ class DataForSEORequestTests(unittest.TestCase):
             self.assertNotIn("about 0.30", text, name)
 
 
+class OutsideFactsTests(unittest.TestCase):
+    def data(self):
+        site = base.crawl_fixture()
+        checks.html_pages(site)[0]["schema_types"] = ["FAQPage"]
+        return audit_data(site)
+
+    def test_faq_rich_results_are_gone_for_everyone(self):
+        faq = next(f for f in self.data()["findings"] if f["id"] == "faq_rich_result_limited")
+        self.assertNotIn("government", faq["title"] + faq["fix"])
+        self.assertIn("no longer", faq["title"])
+        self.assertEqual(faq["source"], "https://developers.google.com/search/updates")
+
+    def test_no_source_points_to_a_removed_google_page(self):
+        for gone in ("appearance/ai-features", "structured-data/faqpage"):
+            self.assertEqual([k for k, url in checks.SRC.items() if gone in url], [], gone)
+
+    def test_current_ai_bots_are_checked(self):
+        for bot in ("Claude-User", "Perplexity-User", "Meta-ExternalAgent", "Meta-WebIndexer", "Amazonbot", "Amzn-SearchBot"):
+            self.assertIn(bot, crawl.AI_BOTS)
+
+    def test_info_findings_reach_the_reader(self):
+        from jevseo.report import build
+        from openpyxl import load_workbook
+
+        data = self.data()
+        info = [f for f in data["findings"] if f["severity"] == "info"]
+        self.assertEqual({f["id"] for f in info}, {"faq_rich_result_limited", "ai_bots_blocked", "llms_txt_missing"})
+        self.assertFalse({f["title"] for f in info} & {a["title"] for a in data["actions"]}, "a note is not an action")
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
+        out = build(tmp, ["pdf", "xlsx", "md"], log=lambda *_: None)
+        rows = " ".join(str(c) for ws in load_workbook(out["xlsx"]) for row in ws.iter_rows(values_only=True) for c in row if c)
+        texts = {"digest": cli.digest(data), "md": out["md"].read_text(encoding="utf-8"), "html": (tmp / "report.html").read_text(encoding="utf-8"), "xlsx": rows}
+        for name, text in texts.items():
+            self.assertIn("Good to know", text, name)
+            self.assertIn("may not follow robots.txt", text, name)
+            for f in info:
+                self.assertIn(f["title"], text, name)
+
+
 if __name__ == "__main__":
     unittest.main()

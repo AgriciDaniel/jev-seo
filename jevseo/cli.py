@@ -195,6 +195,10 @@ def digest(d: dict) -> str:
         lines.append("  URLs: " + ", ".join(rel(u) for u in a["urls"][:8]) + (f" +{a['count'] - 8} more" if a["count"] > 8 else ""))
     robots = d["site"]["robots"]
     lines.append(f"\nRobots: search bots {robots['search_bots']}; AI bots checked ({len(robots['ai_bots'])}): {robots['ai_bots']}")
+    notes = checks.good_to_know(d["findings"])
+    if notes:
+        lines.append("\n## Good to know (no action, no deduction)")
+        lines += [f"- {f['title']}: {f['evidence']}. {f['fix']}" for f in notes]
     lines.append("\n## No issue detected by rule")
     lines.append(", ".join(d["passed_rules"]))
     perf = d.get("performance") or {}

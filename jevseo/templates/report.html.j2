@@ -148,6 +148,7 @@
     <tr><td><b>{{ a.action_id }}</b></td><td>{{ a.title }}{% if a.quick_win %} <span class="chip qw">quick win</span>{% endif %}</td><td><span class="chip pri pri-{{ a.priority }}">{{ a.priority }}</span> {{ a.priority_text }}</td><td class="num">{{ a.impact }}</td><td>{{ a.effort_text }}</td><td class="num">{{ a.count }}</td><td><span class="chip {{ a.by_class }}">{{ a.by }}</span></td></tr>
     {% endfor %}
   </table>
+  {% if good_to_know %}<h3>Good to know</h3><ul>{% for f in good_to_know %}<li><b>{{ f.title }}.</b> {{ f.evidence }}. {{ f.fix }}</li>{% endfor %}</ul>{% endif %}
 </section>
 
 <!-- SITE STRUCTURE -->

@@ -300,13 +300,14 @@ def view_model(d: dict, folder: Path) -> dict:
             site_cards.append(card)
 
     robots = site["robots"]
-    from jevseo.checks import robots_unreachable, unrendered_note
+    from jevseo.checks import good_to_know, robots_unreachable, unrendered_note
     from jevseo.psi import savings_text
 
     robots_text = f"could not be read ({robots['status'] or 'no answer'})" if robots_unreachable(robots) else "found" if robots["present"] else "missing"
     return {
         "d": d,
         "robots_text": robots_text,
+        "good_to_know": good_to_know(d["findings"]),
         "render_note": unrendered_note(site.get("render") or {}),
         "domain": domain,
         "site": site,

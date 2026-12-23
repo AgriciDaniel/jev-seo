@@ -82,6 +82,9 @@ def write_md(vm: dict, path: Path) -> Path:
     for a in vm["actions"]:
         add(f"| {a['action_id']} | {cell(a['title'])}{' (quick win)' if a['quick_win'] else ''} | {a['priority']} {a['priority_text']} | {a['impact']} | {a['effort_text']} | {a['count']} | {a['by']} | {a['needs_review'] or ''} |")
     add("")
+    if vm["good_to_know"]:
+        add("### Good to know\n")
+        add("\n".join(f"- **{f['title']}.** {f['evidence']}. {f['fix']} ([source]({f['source']}))" for f in vm["good_to_know"]) + "\n")
     add(pie("Actions by severity", {k: vm["sev_counts"].get(k, 0) for k in ("critical", "high", "medium", "low")}))
     add(img(vm, "severity_by_category", "Actions by area and severity"))
 
