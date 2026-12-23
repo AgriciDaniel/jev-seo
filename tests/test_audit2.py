@@ -477,10 +477,12 @@ class RobotsRuleTests(unittest.TestCase):
         self.assertTrue(self.parse("Disallow: /\n").can_fetch("a", "https://e.com/x"), "rules before any user-agent count for nobody")
 
     def test_many_wildcards_stay_fast(self):
-        r = self.parse("User-agent: *\nDisallow: /" + "*a" * 2000 + "$\n")
-        start = time.monotonic()
-        self.assertTrue(r.can_fetch("x", "https://e.com/" + "a" * 1900 + "b"))
-        self.assertLess(time.monotonic() - start, 1)
+        # Fewer wildcards than letters: a regular expression would try every way to share the letters out.
+        for wildcards, letters in ((5, 150), (1800, 1900)):
+            r = self.parse("User-agent: *\nDisallow: /" + "*a" * wildcards + "$\n")
+            start = time.monotonic()
+            self.assertTrue(r.can_fetch("x", "https://e.com/" + "a" * letters + "b"))
+            self.assertLess(time.monotonic() - start, 1)
 
     def test_only_the_first_500_kib_count(self):
         filler = "# " + "x" * (500 * 1024)
