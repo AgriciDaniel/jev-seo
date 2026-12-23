@@ -85,7 +85,7 @@ class Fetcher:
             self._pace()
             try:
                 r = self.session.request(method, url, timeout=TIMEOUT, allow_redirects=False, **kw)
-            except (requests.RequestException, ValueError):
+            except (requests.RequestException, ValueError, AssertionError):  # urllib3 asserts on a pool closed under another thread
                 return None
             if r.is_redirect and r.headers.get("location"):
                 history.append(r)

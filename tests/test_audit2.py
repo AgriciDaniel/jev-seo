@@ -390,5 +390,22 @@ class RenderingTests(unittest.TestCase):
         self.assertGreater(site["render"]["unrendered"], 0)
 
 
+class NetworkErrorTests(unittest.TestCase):
+    def test_a_stray_library_error_in_the_link_check_does_not_end_the_audit(self):
+        """urllib3 can raise a bare AssertionError when a connection pool closes under a second thread."""
+        site = LocalSite(self, lambda path: html("Home page title here", "word " * 200 + '<a href="/a">a</a><a href="/b">b</a>') if path == "/" else html("Other page title"))
+        real = crawl.requests.Session.request
+
+        def request(session, method, url, **kw):
+            if method == "HEAD" and url.endswith("/a"):
+                raise AssertionError
+            return real(session, method, url, **kw)
+
+        with mock.patch.object(crawl.requests.Session, "request", request):
+            out = site.crawl(max_pages=1)
+        status = {k.rsplit("/", 1)[1]: v for k, v in out["link_status"].items()}
+        self.assertEqual((status["a"], status["b"]), (200, 200), "the GET after a failed HEAD still answers")
+
+
 if __name__ == "__main__":
     unittest.main()
