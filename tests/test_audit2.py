@@ -82,6 +82,81 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("pip install -r", str(stop.exception.code))
 
 
+class ReportNeedsTests(unittest.TestCase):
+    """What the report needs is checked before the crawl and before anything is paid."""
+
+    PANGO = OSError("cannot load library 'libpango-1.0-0': not found\nand a second line")
+
+    def command(self, *argv, broken=None):
+        """Runs the command with the crawl, both paid services and the report replaced. Returns what was called, the exit message and the log."""
+        called = []
+        real = __import__
+
+        def fake_import(name, *a, **k):
+            if broken and name == broken[0]:
+                raise broken[1]
+            return real(name, *a, **k)
+
+        def note(name, result):
+            return lambda *a, **k: called.append(name) or result
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        import jevseo.report
+
+        err, message = io.StringIO(), None
+        with mock.patch.object(crawl, "crawl", note("crawl", base.crawl_fixture())), mock.patch.object(dfs, "collect", note("DataForSEO", base.dfs_fixture())), \
+                mock.patch.object(jev, "judge", note("Jev", NO_JEV)), mock.patch.object(jevseo.report, "build", note("report", {})), \
+                mock.patch("builtins.__import__", fake_import), redirect_stderr(err):
+            try:
+                cli.main([argv[0], "https://example.org", "--no-psi", "--full", "--out", str(tmp / "out"), *argv[1:]])
+            except SystemExit as stop:
+                message = str(stop.code)
+        return called, message, err.getvalue()
+
+    def test_run_stops_before_paying_when_pango_is_missing(self):
+        called, message, _ = self.command("run", broken=("weasyprint", self.PANGO))
+        self.assertEqual(called, [])
+        for part in ("libpango-1.0-0", "Pango", "README", "--formats xlsx,md", "Nothing was crawled or paid"):
+            self.assertIn(part, message)
+
+    def test_run_stops_when_weasyprint_loads_but_cannot_write(self):
+        import weasyprint
+
+        with mock.patch.object(weasyprint.HTML, "write_pdf", side_effect=RuntimeError("no fonts")):
+            called, message, _ = self.command("run")
+        self.assertEqual(called, [])
+        self.assertIn("no fonts", message)
+
+    def test_run_without_the_pdf_does_not_need_pango(self):
+        called, message, _ = self.command("run", "--formats", "xlsx,md", broken=("weasyprint", self.PANGO))
+        self.assertEqual((called, message), (["crawl", "DataForSEO", "Jev", "report"], None))
+
+    def test_run_goes_through_when_everything_is_there(self):
+        called, message, _ = self.command("run")
+        self.assertEqual((called, message), (["crawl", "DataForSEO", "Jev", "report"], None))
+
+    def test_a_broken_workbook_or_chart_package_stops_too(self):
+        for package in ("openpyxl", "matplotlib"):
+            with self.subTest(package):
+                called, message, _ = self.command("run", "--formats", "xlsx", broken=(package, ImportError(f"{package} is broken")))
+                self.assertEqual(called, [])
+                self.assertIn(f"{package} is broken", message)
+
+    def test_an_unknown_format_stops(self):
+        for formats in ("pfd", "pdf,docx", ""):
+            with self.subTest(formats):
+                called, message, _ = self.command("run", "--formats", formats)
+                self.assertEqual(called, [])
+                self.assertIn("pdf, xlsx, md", message)
+
+    def test_audit_warns_first_and_goes_on_because_its_data_is_kept(self):
+        called, message, log = self.command("audit", broken=("weasyprint", self.PANGO))
+        self.assertEqual((called, message), (["crawl", "DataForSEO", "Jev"], None))
+        self.assertIn("libpango-1.0-0", log)
+        self.assertLess(log.index("WARNING"), log.index("Auditing"))
+
+
 class ReportDataTests(unittest.TestCase):
     """Full-mode reports when DataForSEO answered only part of the calls."""
 

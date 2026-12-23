@@ -42,6 +42,9 @@ def default_out(url: str) -> Path:
 def audit(args) -> Path:
     from jevseo import checks, crawl, dfs as dfs_mod, jev, psi, score
 
+    problem = report_problem(FORMATS) if args.func is audit else None  # run has checked its own formats and stops
+    if problem:
+        log(f"WARNING {problem} The audit goes on, because its data is kept and can be rendered later without a new crawl or cost.")
     out = Path(args.out) if args.out else default_out(args.url)
     out.mkdir(parents=True, exist_ok=True)
     started = datetime.now(timezone.utc)
@@ -268,7 +271,37 @@ def render(args) -> None:
     build(Path(args.dir), formats=args.formats.split(","), log=log)
 
 
+FORMATS = ["pdf", "xlsx", "md"]
+
+
+def report_problem(formats: list[str]) -> str | None:
+    """Why these reports cannot be made here. Asked before the crawl and before anything is paid.
+    The PDF check writes a small one, because WeasyPrint can be installed and still miss a system library."""
+    unknown = [f for f in formats if f not in FORMATS]
+    if unknown:
+        return f"Unknown format {', '.join(repr(f) for f in unknown)}. Use a comma-separated list of {', '.join(FORMATS)}, without spaces."
+    try:
+        need = "the charts (matplotlib)"
+        import matplotlib  # noqa: F401
+        if "xlsx" in formats:
+            need = "the workbook (openpyxl)"
+            import openpyxl  # noqa: F401
+        if "pdf" in formats:
+            need = "the PDF (WeasyPrint)"
+            from weasyprint import HTML
+
+            HTML(string="<p>test</p>").write_pdf()
+    except Exception as err:  # noqa: BLE001  whatever stops it here would stop the report after the money is spent
+        reason = f"{type(err).__name__}: {(str(err).splitlines() or [''])[0][:200]}"
+        fix = "Install the Pango system library (see the README) or leave the PDF out with --formats xlsx,md." if "PDF" in need else install_hint([need])
+        return f"This machine cannot make {need}: {reason}.\n{fix}"
+    return None
+
+
 def run(args) -> None:
+    problem = report_problem(args.formats.split(","))
+    if problem:
+        raise SystemExit(f"{problem}\nNothing was crawled or paid.")
     args.out = audit(args)
     args.dir = str(args.out)
     render(args)
