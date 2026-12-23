@@ -1107,5 +1107,35 @@ class TwoSpellingsTests(unittest.TestCase):
         self.assertFalse({"broken_internal_links", "http_errors", "links_to_redirects"} & set(found))
 
 
+class ClosedByRobotsTests(unittest.TestCase):
+    """robots.txt closes the whole site: nothing was read, so no score, and the advice is about robots.txt."""
+
+    def data(self, robots):
+        return audit_data(LocalSite(self, lambda path: (200, {"content-type": "text/plain"}, robots) if path == "/robots.txt" else html("Home page title here")).crawl())
+
+    def test_no_score_but_a_critical_finding(self):
+        data = self.data("User-agent: *\nDisallow: /\n")
+        self.assertIsNone(data["scores"]["overall"])
+        self.assertEqual(data["actions"][0]["id"], "robots_blocks_site")
+
+    def test_the_plan_names_robots_txt_and_not_a_firewall(self):
+        from jevseo.report import auto_narrative
+
+        closed = auto_narrative(self.data("User-agent: *\nDisallow: /\n"))["plan"][0]["items"][0]
+        self.assertIn("robots.txt", closed)
+        self.assertIn("search engines", closed)
+        self.assertNotIn("firewall", closed)
+        only_us = auto_narrative(self.data("User-agent: *\nDisallow: /\n\nUser-agent: Googlebot\nUser-agent: Bingbot\nDisallow:\n"))["plan"][0]["items"][0]
+        self.assertIn("robots.txt", only_us)
+        self.assertNotIn("search engines", only_us, "they may read this site")
+
+    def test_the_cap_is_described_as_it_works(self):
+        texts = {name: (REPO / name).read_text(encoding="utf-8") for name in ("references/method.md", "jevseo/report/xlsx.py", "jevseo/templates/report.html.j2")}
+        for name, text in texts.items():
+            self.assertNotRegex(text, r"(?i)blocked site (is )?cap", name)
+            self.assertIn("closed to search engines", " ".join(text.split()), name)
+        self.assertIn("robots.txt closes the whole site", " ".join(texts["references/method.md"].split()))
+
+
 if __name__ == "__main__":
     unittest.main()

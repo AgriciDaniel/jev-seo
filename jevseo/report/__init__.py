@@ -142,11 +142,15 @@ def auto_narrative(d: dict) -> dict:
     quick = [a for a in acts if a["quick_win"]]
     names = s["category_names"]
     if s["overall"] is None:
+        way_in = "Allow this audit to read the site, for example in the firewall or bot protection, and run it again."
+        if s["unread"].startswith("robots.txt"):
+            closed = not all(d["site"]["robots"]["search_bots"].values())
+            way_in = ("robots.txt closes the site to search engines as well. If it should be found, remove the rule" if closed else "robots.txt closes the site to this audit. Allow it there") + " and run the audit again."
         return {
             "executive_summary": [f"{d['site']['domain']} has no score: {s['unread']}. Nothing on the site was assessed, so this report lists only what the attempt itself showed."],
             "strengths": ["Not assessed."],
             "risks": [f"{a['action_id']}: {a['title']} ({a['evidence']})" for a in acts[:4]],
-            "plan": [{"horizon": "First", "items": ["Allow this audit to read the site, for example in the firewall or bot protection, and run it again."]}],
+            "plan": [{"horizon": "First", "items": [way_in]}],
             "author": "Automatic summary (no lead-agent narrative was written)",
             "automatic": True,
         }

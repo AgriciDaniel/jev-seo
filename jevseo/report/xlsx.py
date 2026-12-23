@@ -324,7 +324,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
     notes = [
         ["Pipeline", "Crawl (code) -> rules (code) -> Jev typed judgments -> PageSpeed Insights -> scoring and ranking (code) -> narrative (lead agent)."],
         ["Area score", "100 minus, per finding, severity amount (critical 25, high 12, medium 6, low 2) x (0.5 + 0.5 x share of pages affected). Content and AI readiness blend 70% Jev judgment and 30% rules; performance blends 50% Lighthouse mobile and 50% crawl observations."],
-        ["Overall", "Weighted mean of scored areas; unscored areas excluded, never zero. Blocked site capped at 20; no reliable HTTPS capped at 60."],
+        ["Overall", "Weighted mean of scored areas; unscored areas excluded, never zero. No score when no page could be read. Capped at 20 when the site or homepage is closed to search engines; no reliable HTTPS capped at 60."],
         ["Impact", "Severity weight (10/6/3/1) x (0.6 + 0.4 x reach) x (0.6 + 0.8 x max Jev importance of affected pages), scaled to 100. " + vm["actions_note"].replace("By column", "Judged by column")],
         ["Jev bands", "Choice and Score decisive at confidence >= 0.80; Noul decisive at P(yes) >= 0.80 or <= 0.20; everything else needs a human check."],
         ["Jev ledger", str(vm["ledger"])],
