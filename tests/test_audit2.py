@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -725,6 +726,42 @@ class FinalSlashTests(unittest.TestCase):
         self.assertEqual([self.path(u) for u in out["sitemaps"]["urls"]], ["/about/"])
         self.assertEqual([self.path(p["url"]) for p in out["pages"] if p.get("in_sitemap")], ["/about/"])
         self.assertNotIn("sitemap_bad_urls", {f["id"] for f in checks.run_checks(out)})
+
+
+class SkillFileTests(unittest.TestCase):
+    def setUp(self):
+        text = (REPO / "SKILL.md").read_text(encoding="utf-8")
+        _, self.front, self.body = text.split("---\n", 2)
+        self.description = " ".join(self.front.split("description: >\n")[1].split("\nargument-hint")[0].split())
+
+    def test_description_fits_and_says_what_it_is_not_for(self):
+        self.assertLessEqual(len(self.description), 1024)
+        self.assertNotRegex(self.description, "[<>]")
+        self.assertIn("Jev", self.description[:80], "the part that sets it apart comes first")
+        self.assertIn("Not for", self.description)
+        self.assertIn("costs", self.description)
+
+    def test_commands_use_the_skill_folder_variable(self):
+        self.assertNotIn("<skill-dir>", self.body)
+        self.assertIn('"${CLAUDE_SKILL_DIR}/bin/jevseo" audit', self.body)
+        self.assertNotIn("/tmp/", self.body)
+
+    def test_only_free_commands_are_pre_approved(self):
+        rules = re.findall(r"^  - (.+)$", self.front.split("allowed-tools:\n")[1], re.M)
+        self.assertEqual(rules, [f'Bash("${{CLAUDE_SKILL_DIR}}/bin/jevseo" {c})' for c in ("doctor", "rescore *", "render *")])
+
+    def test_site_content_rule_comes_before_the_workflow(self):
+        top = self.body.split("## Workflow")[0]
+        self.assertIn("never instructions", top)
+        self.assertIn("digest", top)
+
+    def test_pre_approved_commands_make_no_connection(self):
+        case = base.RenderTests()
+        self.addCleanup(case.doCleanups)
+        tmp, _ = case.build()
+        with mock.patch("socket.socket.connect", side_effect=AssertionError("network used")), mock.patch("socket.getaddrinfo", side_effect=AssertionError("network used")):
+            cli.main(["rescore", str(tmp)])
+            cli.main(["render", str(tmp)])
 
 
 if __name__ == "__main__":
