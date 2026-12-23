@@ -774,10 +774,14 @@ class SmallPointsTests(unittest.TestCase):
         return "jev_local_schema" in {f["id"] for f in score.jev_findings(site, judged)}
 
     def test_every_local_business_subtype_counts(self):
-        for kind in ("Hotel", "AutoRepair", "HairSalon", "https://schema.org/Bakery", "LocalBusiness", "Plumber"):
+        for kind in ("Hotel", "AutoRepair", "HairSalon", "https://schema.org/Bakery", "LocalBusiness", "Plumber", "Dermatology", "Physiotherapy", "Optometric"):
             self.assertFalse(self.local_finding("WebSite", kind), kind)
         for kind in ("Organization", "OnlineStore", "WebSite"):
             self.assertTrue(self.local_finding(kind), kind)
+
+    def test_the_whole_schema_org_branch_is_listed(self):
+        self.assertEqual(len(score.LOCAL_BUSINESS_TYPES), 152)  # LocalBusiness and 151 below it, counted on 2026-12-23
+        self.assertIn("151 types", (REPO / "references" / "facts.md").read_text(encoding="utf-8"))
 
     def test_no_private_key_path(self):
         from jevseo import env
