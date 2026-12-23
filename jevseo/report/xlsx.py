@@ -293,7 +293,8 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         wcm = wb.create_sheet("Competitors")
         rd = {r["domain"]: r.get("referring_domains") for r in x.get("referring_domains") or []}
         rows = [[c["domain"], c.get("shared_keywords"), round(c["avg_position"], 1) if c.get("avg_position") is not None else None, c.get("keywords"), round(c["etv"]) if c.get("etv") is not None else None, rd.get(c["domain"])] for c in x.get("competitors_all") or []]
-        rows.insert(0, [d["site"]["domain"] + " (this site)", None, None, (x.get("overview") or {}).get("count"), round((x.get("overview") or {}).get("etv") or 0), rd.get(d["site"]["domain"])])
+        etv = (x.get("overview") or {}).get("etv")
+        rows.insert(0, [d["site"]["domain"] + " (this site)", None, None, (x.get("overview") or {}).get("count"), round(etv) if etv is not None else None, rd.get(d["site"]["domain"])])
         table(wcm, ["Domain", "Shared keywords", "Avg position", "Ranking keywords", "Est. visits (ETV)", "Referring domains"], rows, [34, 14, 12, 16, 16, 16])
         ws2 = wb.create_sheet("SERPs")
         rows = [[s2["keyword"], s2["own_position"], "yes" if s2["ai_overview"] else "no", "yes" if s2["ai_overview_cites_site"] else "no", ", ".join(s2["ai_overview_domains"]), ", ".join(s2["features"]), "\n".join(f"{t['position']}. {t['domain']}" for t in s2["top"])] for s2 in x.get("serps") or []]
@@ -302,7 +303,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         wm2 = wb.create_sheet("AI mentions")
         rows = [[i.get("platform"), i.get("model"), i.get("question"), i.get("ai_search_volume"), ", ".join(i.get("sources") or [])] for i in m.get("items") or []]
         table(wm2, ["Platform", "Model", "Question", "AI search volume", "Sources cited"], rows, [14, 20, 60, 14, 50])
-        wm2.cell(len(rows) + 3, 1, f"Total mentions reported by DataForSEO LLM Mentions: {m.get('total')}. Showing a sample of {len(rows)}.").font = Font(name="Inter", italic=True, size=9)
+        wm2.cell(len(rows) + 3, 1, f"Total mentions reported by DataForSEO LLM Mentions: {m.get('total') if m.get('total') is not None else 'n/a'}. Showing a sample of {len(rows)}.").font = Font(name="Inter", italic=True, size=9)
 
     # ---------------- Charts (images from the report)
     wc = wb.create_sheet("Charts")

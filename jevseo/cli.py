@@ -200,17 +200,18 @@ def digest(d: dict) -> str:
         kj = j.get("keywords") or {}
         rel = lambda kw: f"{kj[kw]['relevance']['value']:.2f}" if kj.get(kw) else "n/a"  # noqa: E731
         lines.append(f"\n## DataForSEO (location {x['location_code']}, language {x['language_code']}; DataForSEO estimates, not measured traffic)")
-        lines.append(f"Ranking keywords: {ov.get('count')}; estimated monthly organic traffic (ETV): {round(ov['etv']) if ov.get('etv') is not None else 'n/a'}; positions: 1: {ov.get('pos_1')}, 2-3: {ov.get('pos_2_3')}, 4-10: {ov.get('pos_4_10')}, 11-20: {ov.get('pos_11_20')}, 21-100: {sum((ov.get(k) or 0) for k in ('pos_21_30','pos_31_40','pos_41_50','pos_51_60','pos_61_70','pos_71_80','pos_81_90','pos_91_100'))}")
+        na = lambda v: "n/a" if v is None else v  # noqa: E731
+        lines.append(f"Ranking keywords: {na(ov.get('count'))}; estimated monthly organic traffic (ETV): {round(ov['etv']) if ov.get('etv') is not None else 'n/a'}; positions: 1: {na(ov.get('pos_1'))}, 2-3: {na(ov.get('pos_2_3'))}, 4-10: {na(ov.get('pos_4_10'))}, 11-20: {na(ov.get('pos_11_20'))}, 21-100: {'n/a' if not ov else sum((ov.get(k) or 0) for k in ('pos_21_30','pos_31_40','pos_41_50','pos_51_60','pos_61_70','pos_71_80','pos_81_90','pos_91_100'))}")
         for k in (x.get("ranked") or [])[:15]:
-            lines.append(f"- ranks: {k['keyword']} | position {k.get('position')} | {k.get('volume')}/mo | {urlparse(k.get('url') or '').path or '/'} | Jev relevance {rel(k['keyword'])}")
+            lines.append(f"- ranks: {k['keyword']} | position {na(k.get('position'))} | {na(k.get('volume'))}/mo | {urlparse(k.get('url') or '').path or '/'} | Jev relevance {rel(k['keyword'])}")
         bl = x.get("backlinks") or {}
-        lines.append(f"Backlinks: {bl.get('backlinks')} from {bl.get('referring_domains')} referring domains; broken backlinks {bl.get('broken_backlinks')}; DataForSEO rank {bl.get('rank')}")
+        lines.append(f"Backlinks: {na(bl.get('backlinks'))} from {na(bl.get('referring_domains'))} referring domains; broken backlinks {na(bl.get('broken_backlinks'))}; DataForSEO rank {na(bl.get('rank'))}")
         lines.append("Referring domains, site and search competitors: " + ", ".join(f"{r['domain']} {r['referring_domains']}" for r in x.get("referring_domains") or []))
         lines.append("Search competitors (platforms excluded): " + ", ".join(f"{c['domain']} ({c['shared_keywords']} shared)" for c in x.get("competitors") or []))
         for sp in x.get("serps") or []:
             lines.append(f"- SERP {sp['keyword']}: own position {sp['own_position']}; AI Overview {'yes' if sp['ai_overview'] else 'no'}{' (cites site)' if sp['ai_overview_cites_site'] else ''}; top 3: {', '.join(t['domain'] for t in sp['top'][:3])}")
         m = x.get("mentions") or {}
-        lines.append(f"AI answer mentions of the domain (LLM Mentions): {m.get('total')} total")
+        lines.append(f"AI answer mentions of the domain (LLM Mentions): {na(m.get('total'))} total")
         lines.append(f"DataForSEO ledger: {x['ledger']['requests']} requests, ${x['ledger']['cost_usd']:.4f}, failed {x['ledger']['failed']}, skipped {x['ledger']['skipped_budget']}")
     if j.get("not_judged"):
         lines.append(f"\nNot judged by Jev (failed or budget cap): {len(j['not_judged'])} pages. Their absence of Jev findings is not a pass.")

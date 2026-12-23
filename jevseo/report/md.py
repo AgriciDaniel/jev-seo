@@ -9,6 +9,11 @@ def cell(v) -> str:
     return str("" if v is None else v).replace("|", "\\|").replace("\n", " ")
 
 
+def num(v) -> str:
+    """A measured number, or n/a: a value nobody delivered is not zero and not "None"."""
+    return "n/a" if v is None else str(round(v) if isinstance(v, float) else v)
+
+
 def label(v) -> str:
     return cell((v or "").replace("_", " "))
 
@@ -82,18 +87,18 @@ def write_md(vm: dict, path: Path) -> Path:
         ov, bl = x["overview"], x["backlinks"]
         add("## Search visibility (DataForSEO)\n")
         add(f"Location {x['location_code']}, language {x['language_code']}. Traffic (ETV) is DataForSEO's estimate, not measured visits.\n")
-        add(f"| Ranking keywords | Est. monthly visits | Referring domains | Backlinks | AI answer mentions |\n|---:|---:|---:|---:|---:|\n| {ov.get('count')} | {round(ov['etv']) if ov.get('etv') is not None else 'n/a'} | {bl.get('referring_domains')} | {bl.get('backlinks')} | {(x['mentions'] or {}).get('total')} |\n")
+        add(f"| Ranking keywords | Est. monthly visits | Referring domains | Backlinks | AI answer mentions |\n|---:|---:|---:|---:|---:|\n| {num(ov.get('count'))} | {num(ov.get('etv'))} | {num(bl.get('referring_domains'))} | {num(bl.get('backlinks'))} | {num((x['mentions'] or {}).get('total'))} |\n")
         add(img(vm, "positions", "Ranking keywords by position"))
         add(img(vm, "referring_domains", "Referring domains compared"))
         add("| Keyword | Position | Searches/mo | Ranking page | Jev relevance |\n|---|---:|---:|---|---:|")
         for k in x["ranked"][:20]:
-            add(f"| {cell(k['keyword'])} | {k.get('position')} | {k.get('volume')} | {k['page']} | {'' if k['relevance'] is None else format(k['relevance'], '.2f')} |")
+            add(f"| {cell(k['keyword'])} | {num(k.get('position'))} | {num(k.get('volume'))} | {k['page']} | {'' if k['relevance'] is None else format(k['relevance'], '.2f')} |")
         add("\n### Keywords worth winning\n")
         add(img(vm, "opportunities", "Keyword opportunities"))
         add("| Keyword | Searches/mo | Difficulty | Intent | Jev relevance | Page to own it |\n|---|---:|---:|---|---:|---|")
         for k in x["opportunities"]:
             rel = "" if k.get("relevance") is None else f"{k['relevance']:.2f}"
-            add(f"| {cell(k['keyword'])} | {k.get('volume')} | {k.get('difficulty') if k.get('difficulty') is not None else 'n/a'} | {cell(k.get('intent'))} | {rel} | {k['target']} |")
+            add(f"| {cell(k['keyword'])} | {num(k.get('volume'))} | {num(k.get('difficulty'))} | {cell(k.get('intent'))} | {rel} | {k['target']} |")
         add("")
         if x["serps"]:
             add("| Keyword | Site position | AI Overview | Top 3 |\n|---|---:|---|---|")

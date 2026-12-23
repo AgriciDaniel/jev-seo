@@ -78,5 +78,46 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("pip install -r", str(stop.exception.code))
 
 
+class ReportDataTests(unittest.TestCase):
+    """Full-mode reports when DataForSEO answered only part of the calls."""
+
+    def build(self, **changes):
+        fixture = base.dfs_fixture() | changes
+        case = base.RenderTests()
+        self.addCleanup(case.doCleanups)
+        with mock.patch.object(base, "dfs_fixture", lambda: fixture):
+            tmp, out = case.build(full=True)
+        return tmp, out, out["md"].read_text(encoding="utf-8"), (tmp / "report.html").read_text(encoding="utf-8")
+
+    def test_no_rankings_renders_and_shows_na(self):
+        from openpyxl import load_workbook
+
+        _, out, md, html = self.build(overview=None, ranked=[], ranked_total=None, serps=[])
+        self.assertEqual(out["pdf"].read_bytes()[:5], b"%PDF-")
+        self.assertIn("| n/a | n/a | 3 | 10 | 4 |", md)
+        self.assertNotIn("None", md.split("## Search visibility (DataForSEO)")[1].split("## What the crawl found")[0])
+        self.assertIn('<div class="v">n/a</div><div class="l">estimated monthly visits (ETV)</div>', html)
+        self.assertIsNone(load_workbook(out["xlsx"])["Competitors"]["E2"].value)
+
+    def test_every_dataforseo_part_may_be_missing(self):
+        parts = ("overview", "backlinks", "mentions", "ranked", "opportunities", "competitors", "competitors_all", "referring_domains", "serps", "ranked_total")
+        _, out, md, html = self.build(**dict.fromkeys(parts))
+        self.assertEqual(out["pdf"].read_bytes()[:5], b"%PDF-")
+        self.assertNotIn("None", md.split("## Search visibility (DataForSEO)")[1].split("## What the crawl found")[0])
+        self.assertNotRegex(html, r'<div class="v">(None)?</div>')
+
+    def test_rows_with_missing_numbers_render(self):
+        ranked = [{"keyword": "emergency plumber leeds", "position": None, "volume": None, "difficulty": None, "intent": None, "url": None}]
+        _, _, md, _ = self.build(ranked=ranked)
+        self.assertIn("| emergency plumber leeds | n/a | n/a |", md)
+
+    def test_scorecard_says_why_visibility_is_missing(self):
+        fixture = base.dfs_fixture() | {"overview": None}
+        site = base.crawl_fixture()
+        s = score.score(site, [], base.judged_fixture(site), None, fixture)
+        self.assertIsNone(s["categories"]["visibility"])
+        self.assertNotIn("run with --full", s["notes"]["visibility"])
+
+
 if __name__ == "__main__":
     unittest.main()

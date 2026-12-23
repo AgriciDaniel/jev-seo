@@ -290,7 +290,8 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
         notes["visibility"] = "DataForSEO rankings, keywords and backlinks, filtered by Jev relevance"
     else:
         cats["visibility"] = None
-        notes["visibility"] = "Not assessed: run with --full (DataForSEO)"
+        ran = dfs and dfs.get("available")
+        notes["visibility"] = "Not assessed: DataForSEO returned no ranking data for this site in this market" if ran else "Not assessed: run with --full (DataForSEO)"
     jev_hit = {f["category"] for f in findings if f.get("origin") == "jev"}
     dfs_hit = {f["category"] for f in findings if f.get("origin") == "dataforseo"}
     for cat in cats:
