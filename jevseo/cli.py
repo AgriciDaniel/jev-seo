@@ -109,7 +109,7 @@ def audit(args) -> Path:
         "site": {k: v for k, v in site.items() if k != "pages"},
         "pages": site["pages"],
         "findings": findings,
-        "passed_rules": checks.passed_rules(findings),
+        "passed_rules": checks.passed_rules(findings, site),
         "jev": judged,
         "performance": perf,
         "dataforseo": dfs,
@@ -119,8 +119,14 @@ def audit(args) -> Path:
     (out / "audit.json").write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
     (out / "digest.md").write_text(digest(data), encoding="utf-8")
     log(f"audit written: {out / 'audit.json'}")
-    log(f"score {scores['overall']} ({scores['grade']}{', partial' if scores.get('partial') else ''}), {len(acts)} actions, Jev ${judged.get('ledger', {}).get('cost_usd', 0):.4f}" + (f", DataForSEO ${dfs['ledger']['cost_usd']:.4f}" if dfs else ""))
+    log(f"{score_text(scores)}, {len(acts)} actions, Jev ${judged.get('ledger', {}).get('cost_usd', 0):.4f}" + (f", DataForSEO ${dfs['ledger']['cost_usd']:.4f}" if dfs else ""))
     return out
+
+
+def score_text(s: dict) -> str:
+    if s["overall"] is None:
+        return f"no score: {s['unread']}"
+    return f"score {s['overall']} ({s['grade']}{', partial' if s.get('partial') else ''})"
 
 
 def perf_findings(perf: dict | None) -> list[dict]:
@@ -161,7 +167,7 @@ def digest(d: dict) -> str:
     lines = [
         f"# Digest: {d['site']['domain']}",
         f"Audited {d['run']['finished_at']}. Pages fetched: {len(d['pages'])}; HTML pages: {len(pages)}.",
-        f"Overall {s['overall']} ({s['grade']}). " + ", ".join(f"{s['category_names'][c]} {v if v is not None else 'n/a'}" for c, v in s["categories"].items()),
+        (f"NO SCORE: {s['unread']}. Say so first in the narrative and call no area good: nothing was assessed. " if s["overall"] is None else f"Overall {s['overall']} ({s['grade']}). ") + ", ".join(f"{s['category_names'][c]} {v if v is not None else 'n/a'}" for c, v in s["categories"].items()),
         f"Caps: {'; '.join(s['caps']) or 'none'}. Completeness: {s['completeness']}",
         f"PARTIAL AUDIT: {'; '.join(s['partial'])}. Say so in the narrative." if s.get("partial") else "Full assessment: Jev and PageSpeed both available.",
     ]
@@ -229,13 +235,13 @@ def rescore(args) -> None:
     site = dict(d["site"], pages=d["pages"])
     findings = checks.run_checks(site) + score.jev_findings(site, d["jev"]) + score.dfs_findings(site, d["jev"], d.get("dataforseo")) + perf_findings(d.get("performance"))
     d["findings"] = findings
-    d["passed_rules"] = checks.passed_rules(findings)
+    d["passed_rules"] = checks.passed_rules(findings, site)
     d["scores"] = score.score(site, findings, d["jev"], d.get("performance"), d.get("dataforseo"))
     d["actions"] = score.actions(findings, d["jev"], len(checks.html_pages(site)))
     d["run"]["rescored_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     (folder / "audit.json").write_text(json.dumps(d, indent=1, default=str), encoding="utf-8")
     (folder / "digest.md").write_text(digest(d), encoding="utf-8")
-    log(f"rescored: {d['scores']['overall']} ({d['scores']['grade']}), {len(d['actions'])} actions. Action IDs may have changed; re-check narrative.json.")
+    log(f"rescored: {score_text(d['scores'])}, {len(d['actions'])} actions. Action IDs may have changed; re-check narrative.json.")
 
 
 def render(args) -> None:

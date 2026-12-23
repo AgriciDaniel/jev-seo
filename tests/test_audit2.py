@@ -8,8 +8,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -149,6 +151,134 @@ class EncodingTests(unittest.TestCase):
         code = "import os, sys; os.environ['JEVSEO_ENV_FILE'] = sys.argv[1]; from jevseo.env import secret; print(ascii(secret('JEVSEO_TEST_VALUE')))"
         out = self.run_without_utf8_default(code, str(tmp / "keys.env"))
         self.assertEqual(out.stdout.strip(), ascii("\u00e9t\u00e9"), out.stderr[-600:])
+
+
+class LocalSite:
+    """A test site on 127.0.0.1. `respond(path)` returns (status, headers, body)."""
+
+    def __init__(self, case, respond):
+        site = self
+        self.hits = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                site.hits.append(self.path)
+                status, headers, body = respond(self.path)
+                data = body.encode("utf-8")
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+
+            do_HEAD = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        case.addCleanup(server.server_close)
+        case.addCleanup(server.shutdown)
+        guard = mock.patch.object(crawl, "public_host", lambda host: True)
+        guard.start()
+        case.addCleanup(guard.stop)
+        self.url = f"http://localhost:{server.server_port}/"
+
+    def crawl(self, **options):
+        return crawl.crawl(self.url, log=lambda *_: None, **({"render_mode": "never"} | options))
+
+
+def html(title, body="word " * 200, head=""):
+    return 200, {"content-type": "text/html; charset=utf-8"}, f'<html lang="en"><head><title>{title}</title>{head}</head><body><h1>{title}</h1><p>{body}</p></body></html>'
+
+
+NO_JEV = {"available": False, "site": None, "pages": {}, "pairs": [], "ledger": {}, "questions": {}}
+
+
+def audit_data(site, perf=None):
+    """What cli.audit writes, without the paid or remote stages."""
+    findings = checks.run_checks(site)
+    return {"schema_version": "1.0", "tool": {"name": "jev-seo", "version": "test"},
+            "run": {"started_at": "2026-12-23T10:00:00+00:00", "finished_at": "2026-12-23T10:05:00+00:00", "timings_s": {}, "options": {}},
+            "site": {k: v for k, v in site.items() if k != "pages"}, "pages": site["pages"], "findings": findings,
+            "passed_rules": checks.passed_rules(findings, site), "jev": NO_JEV, "performance": perf, "dataforseo": None,
+            "scores": score.score(site, findings, NO_JEV, perf), "actions": score.actions(findings, NO_JEV, len(checks.html_pages(site)))}
+
+
+class UnreadableSiteTests(unittest.TestCase):
+    def wall(self, status=403):
+        return LocalSite(self, lambda path: (status, {"content-type": "text/html"}, "denied")).crawl()
+
+    def test_403_everywhere_gets_no_score(self):
+        site = self.wall()
+        self.assertEqual(checks.html_pages(site), [])
+        for https in (False, True):  # over HTTPS the old code gave 94, grade A
+            data = audit_data(site | {"https": https, "probes": site["probes"] | {"http_to_https": https}})
+            self.assertIsNone(data["scores"]["overall"])
+            self.assertEqual(data["scores"]["grade"], "n/a")
+            self.assertEqual(set(data["scores"]["categories"].values()), {None})
+            self.assertIn("403", data["scores"]["unread"])
+            self.assertIn("http_errors", {f["id"] for f in data["findings"]})
+            self.assertEqual(data["passed_rules"], [], "a rule that read no page has not passed")
+
+    def test_lighthouse_of_an_error_page_does_not_bring_a_score_back(self):
+        perf = {"runs": [{"url": "x", "strategy": "mobile", "scores": {"performance": 99}, "field_url": None, "field_origin": None, "opportunities": [], "lab": {}}]}
+        self.assertIsNone(audit_data(self.wall(), perf)["scores"]["overall"])
+
+    def test_error_page_is_not_judged_as_the_homepage(self):
+        ids = {f["id"] for f in checks.run_checks(self.wall() | {"https": True})}
+        self.assertFalse(ids & {"no_structured_data", "security_headers", "favicon_missing", "hsts_missing"}, ids)
+
+    def test_reports_say_no_score(self):
+        from jevseo.report import build
+        from openpyxl import load_workbook
+
+        data = audit_data(self.wall())
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
+        out = build(tmp, ["pdf", "xlsx", "md"], log=lambda *_: None)
+        text = cli.digest(data)
+        self.assertIn("NO SCORE", text)
+        self.assertEqual(out["pdf"].read_bytes()[:5], b"%PDF-")
+        page = (tmp / "report.html").read_text(encoding="utf-8")
+        for body in (out["md"].read_text(encoding="utf-8"), page):
+            self.assertIn("No score", body)
+            self.assertNotIn("None", body)
+            self.assertNotIn("/100", body)
+        self.assertEqual(load_workbook(out["xlsx"])["Summary"]["B4"].value, "n/a")
+
+    def test_mostly_blocked_site_is_partial(self):
+        site = base.crawl_fixture()
+        site["pages"] = site["pages"][:1] + [{"url": f"https://example.org/{i}", "kind": "page", "status": 403, "depth": 1} for i in range(4)]
+        s = score.score(site, [], NO_JEV, None)
+        self.assertTrue(any("4 of 5" in reason for reason in s["partial"]), s["partial"])
+
+
+class RobotsUnreachableTests(unittest.TestCase):
+    def findings(self, status):
+        site = LocalSite(self, lambda path: (status, {}, "") if path == "/robots.txt" else html("Home page title here")).crawl()
+        return {f["id"]: f for f in checks.run_checks(site)}
+
+    def test_server_errors_are_a_high_finding(self):
+        for status in (500, 503, 429):
+            with self.subTest(status=status):
+                found = self.findings(status)
+                self.assertEqual(found["robots_missing"]["severity"], "high")
+                self.assertEqual(found["robots_missing"]["title"], "robots.txt could not be read")
+                self.assertNotIn("Publish", found["robots_missing"]["fix"])
+                self.assertIn("robots-txt-spec", found["robots_missing"]["source"])
+                self.assertIn(str(status), found["robots_missing"]["evidence"])
+
+    def test_not_found_stays_a_low_finding(self):
+        for status in (404, 403):
+            with self.subTest(status=status):
+                found = self.findings(status)
+                self.assertEqual(found["robots_missing"]["severity"], "low")
+                self.assertEqual(found["robots_missing"]["title"], "No robots.txt file")
 
 
 if __name__ == "__main__":

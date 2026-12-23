@@ -77,8 +77,8 @@ def write_xlsx(vm: dict, path: Path) -> Path:
     ws["A1"].font = Font(name="Inter Display", bold=True, size=20)
     ws["A2"] = f"Audited {d['run']['finished_at']} · {vm['n_fetched']} URLs crawled · {vm['n_pages']} HTML pages · Jev {vm['ledger'].get('model_returned') or 'not used'}"
     ws["A2"].font = Font(name="Inter", size=10, color="52514E")
-    ws["A4"], ws["B4"] = "Overall score", s["overall"]
-    ws["A5"], ws["B5"] = "Grade", s["grade"] + (" (partial audit)" if s.get("partial") else "")
+    ws["A4"], ws["B4"] = "Overall score", s["overall"] if s["overall"] is not None else "n/a"
+    ws["A5"], ws["B5"] = "Grade", f"No score: {s['unread']}" if s["overall"] is None else s["grade"] + (" (partial audit)" if s.get("partial") else "")
     ws["A6"], ws["B6"] = "Jev cost (USD)", vm["ledger"].get("cost_usd") or 0
     ws["B6"].number_format = "$0.0000"
     ws["A7"], ws["B7"] = "DataForSEO cost (USD)", (vm["dfs"]["ledger"]["cost_usd"] if vm.get("dfs") else "not used")
@@ -235,7 +235,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         ["HTTP redirects to HTTPS", "yes" if site["probes"]["http_to_https"] else "no"],
         ["Alternate host", f"{site['probes']['host_variant']['host']} -> status {site['probes']['host_variant']['status']}, redirects to preferred: {site['probes']['host_variant']['redirects_to_canonical_host']}"],
         ["Nonexistent URL status", site["probes"]["not_found_status"]],
-        ["robots.txt", "present" if site["robots"]["present"] else "missing"],
+        ["robots.txt", vm["robots_text"]],
         ["Sitemaps declared", ", ".join(site["robots"]["sitemaps"]) or "none"],
         ["Sitemap URLs", site["sitemaps"]["total_urls"]],
         ["llms.txt", "present" if site["probes"]["llms_txt"] else "not found"],

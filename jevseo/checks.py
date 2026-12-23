@@ -15,6 +15,7 @@ from jevseo.parse import normalize_url
 G = "https://developers.google.com/search/docs/"
 SRC = {
     "robots": G + "crawling-indexing/robots/intro",
+    "robots_spec": "https://developers.google.com/crawling/docs/robots-txt/robots-txt-spec",
     "sitemaps": G + "crawling-indexing/sitemaps/overview",
     "http": "https://developers.google.com/crawling/docs/troubleshooting/http-status-codes",
     "redirects": G + "crawling-indexing/301-redirects",
@@ -126,8 +127,9 @@ RULES = {
 }
 
 
-def finding(rule_id: str, urls: list[str], evidence: str, detail: dict | None = None, severity: str | None = None, fix: str | None = None) -> dict:
-    cat, sev, title, default_fix, src, effort, heuristic = RULES[rule_id]
+def finding(rule_id: str, urls: list[str], evidence: str, detail: dict | None = None, severity: str | None = None, fix: str | None = None, title: str | None = None) -> dict:
+    cat, sev, default_title, default_fix, src, effort, heuristic = RULES[rule_id]
+    title = title or default_title
     fix = fix or default_fix
     return {
         "id": rule_id,
@@ -150,6 +152,23 @@ def html_pages(crawl: dict) -> list[dict]:
     return [p for p in crawl["pages"] if p.get("kind") == "page" and p.get("status") == 200 and "word_count" in p]
 
 
+def robots_unreachable(robots: dict) -> bool:
+    """A 4xx robots.txt counts as "no file"; a 5xx, a 429 or no answer at all makes Google stop crawling."""
+    st = robots["status"]
+    return st is None or st == 429 or st >= 500
+
+
+def unread_reason(crawl: dict) -> str | None:
+    """Why there is nothing to score: not one page could be read. None when at least one was."""
+    if html_pages(crawl):
+        return None
+    tried = [p for p in crawl["pages"] if p.get("kind") != "redirect"]
+    if tried and all(p.get("error") == "blocked by robots.txt" for p in tried):
+        return "robots.txt does not allow this audit to read any page"
+    answers = sorted({f"HTTP {p['status']}" if p.get("status") else p.get("error") or "no answer" for p in tried})
+    return f"no page could be read ({', '.join(answers) or 'no answer'})"
+
+
 def indexable(p: dict) -> bool:
     robots = f"{p.get('meta_robots') or ''} {p.get('x_robots') or ''}".lower()
     canonical = p.get("canonical")
@@ -165,7 +184,10 @@ def run_checks(crawl: dict) -> list[dict]:
     home = crawl["final_url"]
 
     # Crawl and indexing
-    if not robots["present"]:
+    if robots_unreachable(robots):
+        out.append(finding("robots_missing", [robots["url"]], f"robots.txt returned {robots['status'] or 'no answer'}", severity="high", title="robots.txt could not be read",
+                           fix="Make robots.txt answer with HTTP 200, or 404 if there is none. While it answers with a server error, a 429 or not at all, Google stops crawling the site or falls back to an old copy.") | {"source": SRC["robots_spec"]})
+    elif not robots["present"]:
         out.append(finding("robots_missing", [robots["url"]], f"robots.txt returned {robots['status']}"))
     blocked = [b for b, ok in robots["search_bots"].items() if not ok]
     if robots["present"] and (robots["disallow_all"] or blocked):
@@ -315,7 +337,7 @@ def run_checks(crawl: dict) -> list[dict]:
         out.append(finding("images_dimensions", [p["url"] for p in dims], f"{sum(p['images']['no_dimensions'] for p in dims)} images without explicit size"))
 
     # Structured data and sharing
-    home_rec = by_url.get(home, {})
+    home_rec = next((p for p in pages if p["url"] == home), {})  # only a homepage that was read, never an error page
     if home_rec and not home_rec.get("schema_types"):
         out.append(finding("no_structured_data", [home], "No JSON-LD or microdata types on the homepage"))
     errs = [p for p in pages if p.get("schema_errors")]
@@ -391,7 +413,9 @@ def run_checks(crawl: dict) -> list[dict]:
     return out
 
 
-def passed_rules(findings: list[dict]) -> list[str]:
+def passed_rules(findings: list[dict], crawl: dict | None = None) -> list[str]:
+    if crawl is not None and not html_pages(crawl):
+        return []  # nothing was read, so nothing passed
     hit = {f["id"] for f in findings}
     return [r for r in RULES if r not in hit]
 

@@ -40,8 +40,11 @@ def write_md(vm: dict, path: Path) -> Path:
     add = L.append
     add(f"# Jev SEO audit: {vm['domain']}\n")
     add(f"Audited {d['run']['finished_at']} · {vm['n_fetched']} URLs crawled · {vm['n_pages']} HTML pages · {vm['n_judgments']} Jev judgments · Jev cost ${(vm['ledger'].get('cost_usd') or 0):.4f}\n")
-    add(f"**Overall score: {s['overall']}/100 (grade {s['grade']})**" + (f". {'; '.join(s['caps'])}" if s["caps"] else "") + "\n")
-    if s.get("partial"):
+    if s["overall"] is None:
+        add(f"**No score:** {s['unread']}. Nothing on the site was assessed.\n")
+    else:
+        add(f"**Overall score: {s['overall']}/100 (grade {s['grade']})**" + (f". {'; '.join(s['caps'])}" if s["caps"] else "") + "\n")
+    if s.get("partial") and s["overall"] is not None:
         add(f"> **Partial audit:** {'; '.join(s['partial'])}. The overall score covers only the areas that were assessed.\n")
     add(img(vm, "gauge", "Overall score"))
     add("| Area | Score | Weight | How it is scored |\n|---|---:|---:|---|")
@@ -159,6 +162,8 @@ def write_md(vm: dict, path: Path) -> Path:
             add("")
 
     add("## Robots access\n")
+    if vm["robots_text"].startswith("could"):
+        add(f"robots.txt {vm['robots_text']}, so the table shows only that no rule was seen.\n")
     add("| User agent | Access |\n|---|---|")
     for b, ok in {**vm["search_bots"], **vm["ai_bots"]}.items():
         add(f"| {b} | {'allowed' if ok else 'blocked'} |")

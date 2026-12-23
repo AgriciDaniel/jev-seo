@@ -58,6 +58,9 @@ skill's base directory, for example `"<skill-dir>/bin/jevseo" doctor`.
    scores, every action with ID, priority, impact, effort, evidence, Jev
    review flags, what passed, PageSpeed and the Jev ledger. Open
    `audit.json` only to check a specific fact.
+   If it starts with `NO SCORE`, no page could be read (a bot wall, a
+   login, robots.txt). Lead the report with that, call no area good, and
+   do not try to get around the block.
 5. **Review before writing.** Spot-check each P1 and any surprising
    finding against its evidence (fetch the URL if needed). If a finding is
    a false positive, say so in the narrative rather than hiding it, and

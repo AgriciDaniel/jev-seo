@@ -8,7 +8,7 @@ from __future__ import annotations
 from statistics import mean
 from urllib.parse import urlparse
 
-from jevseo.checks import CATEGORIES, SEVERITY_WEIGHT, SRC, html_pages
+from jevseo.checks import CATEGORIES, SEVERITY_WEIGHT, SRC, html_pages, unread_reason
 
 DEDUCT = {"critical": 25, "high": 12, "medium": 6, "low": 2, "info": 0}
 CATEGORY_WEIGHT = {"crawl": 20, "onpage": 15, "content": 20, "links": 10, "structured": 8, "ai": 12, "performance": 10, "security": 5, "visibility": 15}
@@ -248,6 +248,12 @@ def weighted_mean(pairs: list[tuple[float, float]]) -> float | None:
 def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, dfs: dict | None = None) -> dict:
     pages = html_pages(crawl)
     n = len(pages)
+    unread = unread_reason(crawl)
+    if unread:
+        # Rules that never saw a page have nothing to deduct, which would read as a top score.
+        return {"overall": None, "grade": "n/a", "unread": unread, "partial": [unread], "caps": [], "categories": dict.fromkeys(CATEGORIES), "category_names": CATEGORIES,
+                "weights": CATEGORY_WEIGHT, "notes": dict.fromkeys(CATEGORIES, f"Not assessed: {unread}"),
+                "completeness": {"categories_scored": 0, "categories_total": len(CATEGORIES), "jev": False, "jev_pages_not_judged": 0, "pagespeed": False, "dataforseo": bool(dfs and dfs.get("available"))}}
     jp = judged.get("pages") or {}
     cats = {}
     notes = {}
@@ -314,6 +320,10 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
     # A score built without Jev or PageSpeed leaves whole areas unassessed; say so wherever it appears.
     partial = [reason for missing, reason in ((not any(jp.values()), "Jev judgments unavailable, so content quality was not assessed"),
                                               (not runs, "PageSpeed Insights unavailable, so performance used crawl timings only")) if missing]
+    tried = [p for p in crawl["pages"] if p.get("kind") != "redirect" and p.get("error") != "blocked by robots.txt"]
+    refused = [p for p in tried if p.get("status") in (None, 401, 403, 429) or p["status"] >= 500]
+    if len(refused) > len(tried) / 2:
+        partial.insert(0, f"{len(refused)} of {len(tried)} pages could not be read, so the score describes only the rest")
     return {
         "partial": partial,
         "overall": overall,

@@ -31,6 +31,10 @@ homepage URL
   20, links 10, structured data 8, AI 12, performance 10, security 5).
   Unscored areas are excluded, never zero. Blocked site caps at 20; no
   reliable HTTPS caps at 60.
+- No score at all when not one page could be read (for example 403 on
+  every URL): grade "n/a", every area "not assessed", no rule listed as
+  passed. When more than half of the pages were refused, the audit is
+  partial and says how many.
 - Impact: severity weight (10, 6, 3, 1) x (0.6 + 0.4 x reach) x (0.6 + 0.8
   x highest Jev importance of the affected pages), scaled so the top
   action is 100.
@@ -40,6 +44,10 @@ homepage URL
 
 ## Known limits
 
+- When robots.txt answers with a server error, the audit reports it as a
+  high finding and still reads the pages it was asked to read.
+- A bot wall that answers HTTP 200 with a challenge page looks like a
+  normal, thin page. Check the homepage text in the digest.
 - Page cap and time budget mean large sites are sampled. Orphan and depth
   findings only see links on crawled pages.
 - No Search Console, analytics, backlink, keyword volume or SERP data.

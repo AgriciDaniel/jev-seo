@@ -136,6 +136,15 @@ def auto_narrative(d: dict) -> dict:
     p1 = [a for a in acts if a["priority"] == "P1"]
     quick = [a for a in acts if a["quick_win"]]
     names = s["category_names"]
+    if s["overall"] is None:
+        return {
+            "executive_summary": [f"{d['site']['domain']} has no score: {s['unread']}. Nothing on the site was assessed, so this report lists only what the attempt itself showed."],
+            "strengths": ["Not assessed."],
+            "risks": [f"{a['action_id']}: {a['title']} ({a['evidence']})" for a in acts[:4]],
+            "plan": [{"horizon": "First", "items": ["Allow this audit to read the site, for example in the firewall or bot protection, and run it again."]}],
+            "author": "Automatic summary (no lead-agent narrative was written)",
+            "automatic": True,
+        }
     summary = (
         f"{d['site']['domain']} scores {s['overall']} out of 100 (grade {s['grade']}) across {len(cats)} scored areas. "
         f"The strongest areas are {', '.join(lower(names[c]) for c in best)}; the weakest are {', '.join(lower(names[c]) for c in worst)}. "
@@ -290,8 +299,12 @@ def view_model(d: dict, folder: Path) -> dict:
             site_cards.append(card)
 
     robots = site["robots"]
+    from jevseo.checks import robots_unreachable
+
+    robots_text = f"could not be read ({robots['status'] or 'no answer'})" if robots_unreachable(robots) else "found" if robots["present"] else "missing"
     return {
         "d": d,
+        "robots_text": robots_text,
         "domain": domain,
         "site": site,
         "scores": s,

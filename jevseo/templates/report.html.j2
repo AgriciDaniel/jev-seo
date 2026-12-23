@@ -45,7 +45,7 @@
       {{ chart('categories') }}
     </div>
   </div>
-  <div class="cover-foot">{% if scores.partial %}<b>Partial audit:</b> {{ scores.partial | join('; ') }}. {% endif %}Scores are an internal rubric for prioritising work, not a prediction of rankings or traffic. Method, formulas and sources are in the appendix.</div>
+  <div class="cover-foot">{% if scores.overall is none %}<b>No score:</b> {{ scores.unread }}. {% elif scores.partial %}<b>Partial audit:</b> {{ scores.partial | join('; ') }}. {% endif %}Scores are an internal rubric for prioritising work, not a prediction of rankings or traffic. Method, formulas and sources are in the appendix.</div>
 </section>
 
 <!-- EXECUTIVE SUMMARY -->
@@ -54,7 +54,7 @@
   <h2>What matters most on {{ domain }}</h2>
   {% for para in narrative.executive_summary %}<p class="lede">{{ para }}</p>{% endfor %}
   <div class="tiles">
-    <div class="tile"><div class="v">{{ scores.overall }}<span class="small muted">/100</span></div><div class="l">overall score, grade {{ scores.grade }}</div></div>
+    <div class="tile">{% if scores.overall is none %}<div class="v">n/a</div><div class="l">No score: nothing could be read</div>{% else %}<div class="v">{{ scores.overall }}<span class="small muted">/100</span></div><div class="l">overall score, grade {{ scores.grade }}</div>{% endif %}</div>
     <div class="tile"><div class="v">{{ p1_count }}</div><div class="l">fix-first actions</div></div>
     <div class="tile"><div class="v">{{ quick_wins | length }}</div><div class="l">quick wins</div></div>
     <div class="tile jev"><div class="v">{{ decisive_share }}%</div><div class="l">Jev answers decisive</div></div>
@@ -123,7 +123,7 @@
     <div>{{ chart('categories') }}</div>
   </div>
   {% if scores.caps %}<div class="note"><b>Score cap:</b> {{ scores.caps | join('; ') }}</div>{% endif %}
-  {% if scores.partial %}<div class="note"><b>Partial audit:</b> {{ scores.partial | join('; ') }}. The overall score covers only the areas that were assessed.</div>{% endif %}
+  {% if scores.overall is none %}<div class="note"><b>No score:</b> {{ scores.unread }}. Nothing on the site was assessed.</div>{% elif scores.partial %}<div class="note"><b>Partial audit:</b> {{ scores.partial | join('; ') }}. The overall score covers only the areas that were assessed.</div>{% endif %}
   <table>
     <tr><th>Area</th><th class="num">Score</th><th class="num">Weight</th><th class="num">Actions</th><th>How it is scored</th></tr>
     {% for c, name in scores.category_names.items() %}
@@ -287,7 +287,7 @@
     <div>{{ chart('depth', 'Click depth from the homepage') }}</div>
   </div>
   <table class="facts avoid">
-    <tr><td>robots.txt</td><td>{% if site.robots.present %}<span class="ok">found</span>{% else %}<span class="bad">missing</span>{% endif %} · Googlebot {{ 'allowed' if search_bots.Googlebot else 'blocked' }} · Bingbot {{ 'allowed' if search_bots.Bingbot else 'blocked' }}</td></tr>
+    <tr><td>robots.txt</td><td><span class="{{ 'ok' if site.robots.present else 'bad' }}">{{ robots_text }}</span>{% if not robots_text.startswith('could') %} · Googlebot {{ 'allowed' if search_bots.Googlebot else 'blocked' }} · Bingbot {{ 'allowed' if search_bots.Bingbot else 'blocked' }}{% endif %}</td></tr>
     <tr><td>XML sitemap</td><td>{{ site.sitemaps.total_urls }} URLs in {{ site.sitemaps.files | length }} file(s)</td></tr>
     <tr><td>HTTPS</td><td>{{ 'yes' if site.https else 'no' }} · HTTP redirects to HTTPS: {{ 'yes' if site.probes.http_to_https else 'no' }}</td></tr>
     <tr><td>Missing page status</td><td>{{ site.probes.not_found_status }}{% if site.probes.not_found_status == 404 %} <span class="ok">correct</span>{% endif %}</td></tr>
