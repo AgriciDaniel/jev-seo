@@ -1462,6 +1462,11 @@ class NotCheckedTests(unittest.TestCase):
         self.assertNotIn("no_https", hit | set(passed))
         self.assertIn("closed by robots.txt", skipped["no_https"])
 
+    def test_alternate_host_that_leads_to_a_closed_address(self):
+        out = base.crawl_fixture()
+        out["probes"] |= {"closed": ["alternate_host"], "host_variant": out["probes"]["host_variant"] | {"status": None, "redirects_to_canonical_host": False}}
+        self.assertIn("closed by robots.txt", self.states(out)[1]["host_variant"])
+
     def test_a_site_without_https_is_still_reported(self):
         out = base.crawl_fixture() | {"https": False}
         out["probes"] |= {"http_to_https": None}
@@ -1582,6 +1587,24 @@ class NotReadTests(unittest.TestCase):
         for name, text in (ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}).items():
             self.assertIn("6 more addresses were found but not opened", text, name)
 
+    def test_link_beyond_the_page_cap_into_a_closed_folder(self):
+        out = self.crawl({"/": '<a href="/go">g</a>', "/go": (301, {"location": "/private/a"}, "")}, robots="User-agent: *\nDisallow: /private/\n", max_pages=1)[0].crawl(max_pages=1)
+        self.assertEqual([(self.path(r["url"]), r["reason"]) for r in checks.not_read(out)], [("/go", "leads to an address closed by robots.txt")])
+
+    def test_the_way_there_is_named_as_it_was_linked(self):
+        site = self.crawl({"/": '<a href="/old/">g</a>', "/old/": (301, {"location": "/private/a"}, "")}, robots="User-agent: *\nDisallow: /private/\n")[0]
+        self.assertIn(f"(reached through {site.url}old/)", checks.not_read(site.crawl())[0]["reason"])
+
+    def test_these_counts_may_be_quoted(self):
+        from jevseo.report import unverified_numbers
+
+        out = base.crawl_fixture()
+        out["pages"] += [{"url": f"https://example.org/closed/{i}", "status": None, "error": "blocked by robots.txt", "depth": 1} for i in range(73)]
+        data = audit_data(out)
+        self.assertEqual(unverified_numbers("73 pages were not read, 4321 were not opened", data), ["4321"])
+        data["site"]["limits"] |= {"not_opened": 4321}
+        self.assertEqual(unverified_numbers("73 pages were not read, 4321 were not opened", data), [])
+
     def test_a_site_read_in_full_has_no_such_list(self):
         data = audit_data(self.crawl({"/": '<a href="/a">a</a>', "/a": ""})[0].crawl())
         for name, text in (ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}).items():
@@ -1608,6 +1631,123 @@ class HomepageNotHtmlTests(unittest.TestCase):
                 for name in ("digest.md", "report.md", "report.html"):
                     self.assertIn("the homepage could not be read (not an HTML page)", files[name], name)
                 self.assertIn("HTML pages: 1.", files["digest.md"])
+
+
+class UntestedDetailTests(unittest.TestCase):
+    """Details that a second cross-check could break without any test failing."""
+
+    crawl, path = TwoSpellingsTests.crawl, staticmethod(TwoSpellingsTests.path)
+    audit, PERF = IncompleteScoreTests.audit, IncompleteScoreTests.PERF
+
+    def test_unknown_bots_are_not_green_in_the_pdf(self):
+        """The PDF draws this table only when the AI area has an action."""
+        for change in ({"status": 503, "present": False}, {"not_utf8": "wide"}):
+            with self.subTest(change):
+                site = base.crawl_fixture()
+                site["robots"] |= change
+                data = audit_data(site)
+                data["actions"].append(data["actions"][0] | {"category": "ai", "action_id": "JEV-099", "id": "jev_citable"})
+                texts = ReportNotesTests.texts(self, data)
+                self.assertIn('<span class="bot na"><b>?</b> Googlebot<', texts["html"])
+                self.assertIn('<span class="bot na"><b>?</b> GPTBot<', texts["html"])
+                self.assertNotRegex(texts["html"], r'class="bot (yes|no)"><b>.</b> \w+<small>(search|AI)')
+                self.assertIn("| Googlebot | unknown |", texts["md"])
+                self.assertIn("Googlebot unknown", cli.digest(data))
+
+    def test_partial_stands_beside_the_letter_at_each_place(self):
+        data = self.audit(200, 500, 1, 4, judged=False)
+        s, texts = data["scores"], ReportNotesTests.texts(self, data)
+        label = f"(grade {s['grade']}, partial)"
+        self.assertIn(f"**Overall score: {s['overall']}/100 {label}**", texts["md"])
+        self.assertIn(f"scores {s['overall']} out of 100 {label} across", texts["md"])
+        self.assertRegex(texts["html"], rf'class="tile"><div class="v">{s["overall"]}<span class.*?grade {s["grade"]}, partial')
+        self.assertIn(f"({s['grade']}, partial)", cli.score_text(s))
+
+    def test_410_and_closed_pages_do_not_take_the_grade_away(self):
+        s = self.audit(200, 410, 4, 1)["scores"]
+        self.assertEqual((s["partial"], s["grade"] in "ABCDF"), ([], True))
+        table = {"/": '<a href="/a">a</a>' + "".join(f'<a href="/p/{i}">p</a>' for i in range(5)), "/a": ""}
+        out = self.crawl(table, robots="User-agent: *\nDisallow: /p/\n")[0].crawl()
+        self.assertEqual(checks.unread_pages(out), ([], False), "five closed pages of seven were not tried")
+
+    def test_numbers_from_the_partial_reasons_may_be_quoted(self):
+        from jevseo.report import unverified_numbers
+
+        data = audit_data(base.crawl_fixture())
+        self.assertEqual(unverified_numbers("4321 of 8765 pages could not be read", data), ["4321", "8765"])
+        data["scores"]["partial"] = ["4321 of 8765 pages could not be read"]
+        self.assertEqual(unverified_numbers("4321 of 8765 pages could not be read", data), [])
+
+    def test_sitemap_behind_a_closed_address(self):
+        site = LocalSite(self, lambda path: (200, {"content-type": "text/plain"}, "User-agent: *\nDisallow: /files/\n") if path == "/robots.txt" else (301, {"location": "/files/s.xml"}, "") if path == "/sitemap.xml" else html("Home page title here"))
+        out = site.crawl()
+        self.assertEqual([f["error"] for f in out["sitemaps"]["files"]], ["blocked by robots.txt"])
+
+    def test_outbound_link_that_comes_back_into_a_closed_folder(self):
+        site = LocalSite(self, lambda path: (200, {"content-type": "text/plain"}, "User-agent: *\nDisallow: /private/\n") if path == "/robots.txt" else html("Home page title here", f'<a href="{other.url.replace("localhost", "127.0.0.1")}z">z</a>'))
+        other = LocalSite(self, lambda path: (301, {"location": site.url + "private/a"}, ""))
+        out = site.crawl()
+        self.assertEqual(list(out["external_status"].values()), ["blocked"])
+        self.assertNotIn("broken_external_links", {f["id"] for f in checks.run_checks(out)})
+        self.assertIn("1 of 1 outbound", checks.not_checked(out)["broken_external_links"])
+
+    def test_working_spelling_beyond_the_page_cap(self):
+        _, _, status, found = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about/": ""}, max_pages=1)
+        self.assertEqual((status["/about"], status["/about/"]), (404, 200))
+        self.assertEqual([self.path(u) for u in found["broken_internal_links"]["detail"]["targets"]], ["/about"])
+
+    def test_at_most_100_other_spellings_are_requested(self):
+        table = {f"/p{i}{end}": "" for i in range(110) for end in ("", "/")}
+        site = self.crawl({"/": "".join(f'<a href="{path}">p</a>' for path in table)} | table, max_pages=1)[0]
+        self.assertEqual(len([h for h in site.hits if h.startswith("/p")]), 210)
+
+    def test_page_found_under_its_second_spelling_is_rendered(self):
+        shell = (200, {"content-type": "text/html"}, "<html><head><title>Shell page title</title></head><body>" + "<script></script>" * 3 + "</body></html>")
+        play = FakePlaywright(lambda url: html("Rendered page title")[2])
+        with mock.patch.dict(sys.modules, play.modules()):
+            _, pages, _, _ = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about/": shell}, render_mode="auto")
+        self.assertTrue(pages["/about/"]["rendered"])
+
+    def test_no_second_spelling_after_the_time_budget(self):
+        late = []
+
+        class Clock:
+            monotonic = staticmethod(lambda: time.monotonic() + (10_000 if late else 0))
+            sleep = staticmethod(lambda s: None)
+
+            def __getattr__(self, name):
+                return getattr(time, name)
+
+        def respond(path):
+            if path == "/about":
+                late.append(path)
+            return html("Home page title here", '<a href="/about">a</a><a href="/about/">b</a>') if path == "/" else html("About page title") if path == "/about/" else (404, {}, "")
+
+        site = LocalSite(self, respond)
+        with mock.patch.object(crawl, "time", Clock()):
+            out = site.crawl()
+        self.assertTrue(out["limits"]["hit_time_budget"])
+        self.assertNotIn("/about/", site.gets)
+
+    def test_second_spelling_that_fails_too_is_read_once(self):
+        site, _, status, _ = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a><a href="/x">x</a>', "/about/": (500, {"content-type": "text/html"}, "x"), "/x": '<a href="/y">y</a>', "/y": '<a href="/z">z</a>', "/z": ""})
+        self.assertEqual((site.gets.count("/about"), site.gets.count("/about/")), (1, 1))
+        self.assertEqual((status["/about"], status["/about/"]), (404, 500))
+
+    def test_the_local_business_names_are_spelled_as_on_schema_org(self):
+        import hashlib
+
+        names = " ".join(sorted(score.LOCAL_BUSINESS_TYPES))
+        self.assertEqual(hashlib.sha256(names.encode()).hexdigest()[:16], "68936285edfcf720", "compare the list with schema.org/LocalBusiness, then update this value")
+
+    def test_utf16_with_few_zero_bytes(self):
+        from jevseo.robots import not_utf8
+
+        text = "# " + "\u043f\u0440\u0438\u0432\u0435\u0442" * 60 + "\nUser-agent: *\nDisallow: /\n"
+        for mark, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+            content = mark + text.encode(codec)
+            self.assertLess(content.count(b"\0"), len(content) / 4)
+            self.assertEqual(not_utf8(content), "wide")
 
 
 if __name__ == "__main__":
