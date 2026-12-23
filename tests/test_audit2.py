@@ -647,5 +647,85 @@ class OutsideFactsTests(unittest.TestCase):
                 self.assertIn(f["title"], text, name)
 
 
+class FinalSlashTests(unittest.TestCase):
+    """A site whose real addresses end in a slash, like most WordPress sites: /about answers 301 to /about/."""
+
+    PAGES = {
+        "/": '<a href="/about/">About</a><a href="/about/#team">Team</a><a href="/private/">Private</a><a href="/news">News</a>',
+        "/about/": '<a href="team/">The team</a><a href="/">Home</a>',
+        "/about/team/": '<a href="/about">Back</a>',
+        "/news": "",
+    }
+    CANONICAL = {"/about/": "/about/", "/about/team/": "/about/team"}  # the second one names an address that redirects
+
+    def respond(self, path):
+        if path == "/robots.txt":
+            return 200, {"content-type": "text/plain"}, "User-agent: *\nDisallow: /private/\n"
+        if path in self.PAGES:
+            canonical = f'<link rel="canonical" href="{self.CANONICAL[path]}">' if path in self.CANONICAL else ""
+            return html(f"Page title for {path}", "word " * 200 + self.PAGES[path], canonical)
+        if path + "/" in self.PAGES:
+            return 301, {"location": path + "/"}, ""
+        return 404, {"content-type": "text/html"}, "gone"
+
+    def setUp(self):
+        self.site = LocalSite(self, self.respond)
+        self.out = self.site.crawl()
+        self.path = lambda u: "/" + u.split("/", 3)[3]
+        self.pages = {self.path(p["url"]): p for p in self.out["pages"]}
+
+    def test_real_addresses_are_requested_and_shown(self):
+        self.assertEqual(set(self.pages), {"/", "/about/", "/about/team/", "/news", "/private/"})
+        self.assertNotIn("/about", self.site.hits)
+        self.assertEqual([p for p in self.pages.values() if p.get("redirect_chain")], [])
+        self.assertEqual({self.path(l["url"]) for l in self.pages["/about/team/"]["links_internal"]}, {"/about/"}, "both spellings are one page")
+        self.assertEqual(self.pages["/about/"]["inlinks"], 2)
+        self.assertEqual({self.path(u) for u in self.out["link_status"]}, set(self.pages))
+
+    def test_relative_links_resolve_against_the_real_address(self):
+        self.assertEqual(self.pages["/about/team/"]["status"], 200)
+        self.assertNotIn("broken_internal_links", {f["id"] for f in checks.run_checks(self.out)})
+
+    def test_robots_rules_with_a_final_slash_are_obeyed(self):
+        self.assertEqual(self.pages["/private/"]["error"], "blocked by robots.txt")
+        self.assertFalse([h for h in self.site.hits if h.startswith("/private")])
+
+    def test_canonical_to_the_other_spelling_is_reported_but_the_page_still_counts(self):
+        found = {f["id"]: f for f in checks.run_checks(self.out)}
+        self.assertEqual([self.path(u) for u in found["canonical_elsewhere"]["urls"]], ["/about/team/"])
+        self.assertTrue(checks.indexable(self.pages["/about/team/"]))
+
+    def test_broken_canonical_is_found_in_either_spelling(self):
+        with mock.patch.dict(self.PAGES, {"/news": '<a href="/gone">Gone</a>'}), mock.patch.dict(self.CANONICAL, {"/news": "/gone/"}):
+            out = LocalSite(self, self.respond).crawl()
+        found = {f["id"]: f for f in checks.run_checks(out)}
+        self.assertEqual([self.path(u) for u in found["canonical_broken"]["urls"]], ["/news"])
+
+    def test_a_link_without_the_slash_ends_at_the_real_address(self):
+        with mock.patch.dict(self.PAGES, {"/": '<a href="/about">About</a>', "/about/team/": ""}):
+            site = LocalSite(self, self.respond)
+            out = site.crawl()
+        urls = [self.path(p["url"]) for p in out["pages"]]
+        self.assertEqual(sorted(urls), ["/", "/about/", "/about/team/"])
+        self.assertEqual(next(p for p in out["pages"] if p["url"].endswith("/about/"))["inlinks"], 1)
+
+    def test_a_homepage_in_a_folder_keeps_its_slash_for_pagespeed(self):
+        site = LocalSite(self, self.respond)
+        site.url += "about/"
+        self.assertTrue(site.crawl()["final_url"].endswith("/about/"))
+
+    def test_sitemap_spelling_is_kept(self):
+        def respond(path):
+            if path == "/sitemap.xml":
+                return 200, {"content-type": "application/xml"}, f"<urlset><url><loc>{site.url}about/</loc></url></urlset>"
+            return self.respond(path)
+
+        site = LocalSite(self, respond)
+        out = site.crawl()
+        self.assertEqual([self.path(u) for u in out["sitemaps"]["urls"]], ["/about/"])
+        self.assertEqual([self.path(p["url"]) for p in out["pages"] if p.get("in_sitemap")], ["/about/"])
+        self.assertNotIn("sitemap_bad_urls", {f["id"] for f in checks.run_checks(out)})
+
+
 if __name__ == "__main__":
     unittest.main()

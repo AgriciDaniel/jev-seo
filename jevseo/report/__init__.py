@@ -11,6 +11,7 @@ from pathlib import Path
 from statistics import mean
 from urllib.parse import urlparse
 
+from jevseo.parse import normalize_url
 from jevseo.report import charts
 
 PRIORITY_TEXT = {"P1": "Fix first", "P2": "Plan next", "P3": "When convenient"}
@@ -229,7 +230,7 @@ def view_model(d: dict, folder: Path) -> dict:
     edges = sorted({(p["url"], l["url"]) for p in pages for l in p.get("links_internal", []) if l["url"] in urls})
     charts.site_map(cs, nodes, edges, site["final_url"])
     discovered = set(site["sitemaps"]["urls"]) | {l["url"] for p in d["pages"] for l in p.get("links_internal", [])} | {p["url"] for p in d["pages"]}
-    indexable_n = sum(1 for p in pages if "noindex" not in f"{p.get('meta_robots') or ''} {p.get('x_robots') or ''}" and (not p.get("canonical") or p["canonical"] == p["url"]))
+    indexable_n = sum(1 for p in pages if "noindex" not in f"{p.get('meta_robots') or ''} {p.get('x_robots') or ''}" and (not p.get("canonical") or p["canonical"] == normalize_url(p["url"])))
     charts.funnel(cs, [("URLs discovered", len(discovered)), ("URLs crawled", len(d["pages"])), ("HTML pages (200)", len(pages)), ("Indexable", indexable_n), ("Judged by Jev", sum(1 for a in jp.values() if a))])
     invest = [{"label": short(u, domain), "importance": a["importance"]["value"], "quality": mean([a[k]["value"] for k in ("helpfulness", "specificity", "trust") if k in a])} for u, a in jp.items() if a]
     charts.invest_matrix(cs, invest)

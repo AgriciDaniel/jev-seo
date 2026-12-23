@@ -185,7 +185,7 @@ def unread_reason(crawl: dict) -> str | None:
 def indexable(p: dict) -> bool:
     robots = f"{p.get('meta_robots') or ''} {p.get('x_robots') or ''}".lower()
     canonical = p.get("canonical")
-    return "noindex" not in robots and (not canonical or canonical == p["url"])
+    return "noindex" not in robots and (not canonical or canonical == normalize_url(p["url"]))
 
 
 def run_checks(crawl: dict) -> list[dict]:
@@ -259,17 +259,23 @@ def run_checks(crawl: dict) -> list[dict]:
     no_canon = [p["url"] for p in pages if not p.get("canonical")]
     if no_canon:
         out.append(finding("canonical_missing", no_canon, f"{len(no_canon)} of {len(pages)} pages"))
-    elsewhere = [p for p in pages if p.get("canonical") and p["canonical"] != p["url"]]
+    def canon(p: dict) -> str:
+        return p.get("canonical_url") or p["canonical"]  # audits saved by 0.1.1 have only the short form
+
+    elsewhere = [p for p in pages if p.get("canonical") and canon(p) != p["url"]]
     if elsewhere:
-        out.append(finding("canonical_elsewhere", [p["url"] for p in elsewhere], "; ".join(f"{p['url']} -> {p['canonical']}" for p in elsewhere[:5])))
+        out.append(finding("canonical_elsewhere", [p["url"] for p in elsewhere], "; ".join(f"{p['url']} -> {canon(p)}" for p in elsewhere[:5])))
+    by_key = {normalize_url(u): p for u, p in by_url.items()}
+    status_by_key = {normalize_url(u): st for u, st in status.items()}
+
     def canon_bad(target: str) -> bool:
-        rec = by_url.get(target, {})
-        st = rec.get("status") if rec else status.get(target)
+        rec = by_key.get(normalize_url(target), {})
+        st = rec.get("status") if rec else status_by_key.get(normalize_url(target))
         return rec.get("kind") == "redirect" or (isinstance(st, int) and st >= 400)
 
-    broken_canon = [p for p in elsewhere if canon_bad(p["canonical"])]
+    broken_canon = [p for p in elsewhere if canon_bad(canon(p))]
     if broken_canon:
-        out.append(finding("canonical_broken", [p["url"] for p in broken_canon], "; ".join(p["canonical"] for p in broken_canon[:5])))
+        out.append(finding("canonical_broken", [p["url"] for p in broken_canon], "; ".join(canon(p) for p in broken_canon[:5])))
     if probes["not_found_status"] == 200:
         out.append(finding("soft_404", [crawl["origin"] + "/jevseo-…-not-found"], "A random nonexistent URL returned HTTP 200"))
     hv = probes["host_variant"]
@@ -388,7 +394,7 @@ def run_checks(crawl: dict) -> list[dict]:
     if og:
         out.append(finding("og_missing", og, f"{len(og)} pages lack og:title or og:image"))
     hl = [p for p in pages if p.get("hreflang")]
-    bad_hl = [p["url"] for p in hl if p["url"] not in {normalize_url(h["href"]) for h in p["hreflang"] if h.get("href")}]
+    bad_hl = [p["url"] for p in hl if normalize_url(p["url"]) not in {normalize_url(h["href"]) for h in p["hreflang"] if h.get("href")}]
     if bad_hl:
         out.append(finding("hreflang_issues", bad_hl, f"{len(bad_hl)} pages with hreflang but no self-reference"))
 

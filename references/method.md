@@ -46,6 +46,10 @@ homepage URL
 
 - When robots.txt answers with a server error, the audit reports it as a
   high finding and still reads the pages it was asked to read.
+- `/about` and `/about/` count as one page. It is requested and shown the
+  way the site writes it. If a site serves different content on the two,
+  only the first one seen is audited. Links that reach a page through a
+  slash redirect are not reported.
 - A bot wall that answers HTTP 200 with a challenge page looks like a
   normal, thin page. Check the homepage text in the digest.
 - Page cap and time budget mean large sites are sampled. Orphan and depth

@@ -14,15 +14,18 @@ CHROME = ["nav", "header", "footer", "aside", "form"]
 WORD = re.compile(r"[\w'-]+", re.UNICODE)
 
 
-def normalize_url(url: str) -> str:
-    """Drop the fragment and a trailing slash on non-root paths; keep the query."""
+def clean_url(url: str) -> str:
+    """The address as the site writes it, without the fragment. Use this for requests and display."""
     url, _ = urldefrag(url.strip())
     p = urlparse(url)
-    path = p.path or "/"
-    if len(path) > 1 and path.endswith("/"):
-        path = path[:-1]
     # Percent-encode like requests does, so /café and /caf%C3%A9 are one URL.
-    return requote_uri(p._replace(scheme=p.scheme.lower(), netloc=p.netloc.lower(), path=path).geturl())
+    return requote_uri(p._replace(scheme=p.scheme.lower(), netloc=p.netloc.lower(), path=p.path or "/").geturl())
+
+
+def normalize_url(url: str) -> str:
+    """A key for comparing: clean_url without the final slash on non-root paths. Never request it."""
+    p = urlparse(clean_url(url))
+    return p._replace(path=p.path[:-1]).geturl() if len(p.path) > 1 and p.path.endswith("/") else p.geturl()
 
 
 def host_key(host: str) -> str:
@@ -138,7 +141,7 @@ def parse_page(url: str, html: str, site_host: str) -> dict:
             continue
         rel = [r.lower() for r in (a.get("rel") or [])]
         nofollow += "nofollow" in rel
-        target = normalize_url(absolute)
+        target = clean_url(absolute)
         anchor = _text(a)[:120] or (a.find("img").get("alt", "") if a.find("img") else "")
         (internal if host_key(p.netloc) == site_host else external).append({"url": target, "anchor": anchor})
 
@@ -170,6 +173,7 @@ def parse_page(url: str, html: str, site_host: str) -> dict:
         "meta_description": meta(name="description"),
         "meta_robots": (meta(name="robots") or "").lower() or None,
         "canonical": normalize_url(urljoin(url, canon.get("href", ""))) if canon and canon.get("href") else None,
+        "canonical_url": clean_url(urljoin(url, canon.get("href", ""))) if canon and canon.get("href") else None,  # as written
         "lang": (html_tag.get("lang") if html_tag else None) or None,
         "viewport": meta(name="viewport"),
         "charset": bool(soup.find("meta", charset=True)) or "charset" in (html[:2000].lower()),

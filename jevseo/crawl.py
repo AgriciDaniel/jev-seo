@@ -24,7 +24,7 @@ import requests
 from lxml import etree
 
 from jevseo import USER_AGENT
-from jevseo.parse import host_key, normalize_url, parse_page
+from jevseo.parse import clean_url, host_key, normalize_url, parse_page
 from jevseo.robots import Robots
 
 TIMEOUT = 20
@@ -172,8 +172,10 @@ def read_sitemaps(fetcher: Fetcher, urls: list[str], limit: int = 5000) -> dict:
             entry["urls"] = len(locs)
             found.extend(locs)
         out.append(entry)
-    unique = list(dict.fromkeys(normalize_url(u) for u in found))
-    return {"files": out, "urls": unique[:limit], "total_urls": len(unique)}
+    unique: dict[str, str] = {}
+    for u in found:
+        unique.setdefault(normalize_url(u), clean_url(u))
+    return {"files": out, "urls": list(unique.values())[:limit], "total_urls": len(unique)}
 
 
 class Renderer:
@@ -246,7 +248,7 @@ def _fetch_page(fetcher: Fetcher, url: str, site_host: str) -> dict:
     ctype = r.headers.get("content-type", "")
     rec |= {
         "status": r.status_code,
-        "final_url": normalize_url(r.url),
+        "final_url": clean_url(r.url),
         "redirect_chain": [{"url": h.url, "status": h.status_code} for h in r.history],
         "content_type": ctype.split(";")[0].strip(),
         "bytes": len(r.content),
@@ -302,7 +304,7 @@ def render_reason(renderer: Renderer | None) -> str:
 def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int = 6, render_mode: str = "auto", time_budget: int = 600, log=print) -> dict:
     if not re.match(r"^https?://", start_url):
         start_url = "https://" + start_url
-    start = normalize_url(start_url)
+    start = clean_url(start_url)
     host = urlparse(start).netloc
     if not public_host(host.split(":")[0]):
         raise SystemExit(f"Refusing to crawl {host}: it does not resolve to a public address.")
@@ -311,10 +313,19 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     home = fetcher.get(start)
     if home is None:
         raise SystemExit(f"Could not reach {start}.")
-    final_home = normalize_url(home.url)
+    # Pages are keyed by normalize_url, so /about and /about/ are one page. `real` keeps the address to
+    # request and show: the first spelling seen, then the one that answered.
+    real: dict[str, str] = {}
+
+    def key(u: str) -> str:
+        k = normalize_url(u)
+        real.setdefault(k, clean_url(u))
+        return k
+
+    final_home = key(home.url)
     origin = f"{urlparse(final_home).scheme}://{urlparse(final_home).netloc}"
     site = host_key(urlparse(final_home).netloc)
-    log(f"homepage {start} -> {final_home} (HTTP {home.status_code})")
+    log(f"homepage {start} -> {real[final_home]} (HTTP {home.status_code})")
 
     robots = read_robots(fetcher, origin)
     parser = robots.pop("_parser")
@@ -323,7 +334,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         workers = 1
     sitemap_urls = robots["sitemaps"] or [origin + "/sitemap.xml"]
     sitemaps = read_sitemaps(fetcher, sitemap_urls)
-    in_sitemap = {u for u in sitemaps["urls"] if host_key(urlparse(u).netloc) == site}
+    in_sitemap = {key(u) for u in sitemaps["urls"] if host_key(urlparse(u).netloc) == site}
     log(f"robots.txt {'found' if robots['present'] else 'missing'}; sitemap URLs {sitemaps['total_urls']}")
 
     # Site-level probes: HTTP to HTTPS, host variant, soft 404, llms.txt
@@ -353,7 +364,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     deadline = time.monotonic() + time_budget
 
     def allowed(u: str) -> bool:
-        return parser.can_fetch(USER_AGENT, u) if robots["present"] else True
+        return parser.can_fetch(USER_AGENT, real.get(u, u)) if robots["present"] else True
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while (queue or sitemap_seed) and len(pages) < max_pages and time.monotonic() < deadline:
@@ -375,14 +386,17 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                     if u not in pages:
                         queue.append(u)
                 continue
-            results = list(pool.map(lambda u: fetch_page(fetcher, u, site), batch))
+            results = list(pool.map(lambda u: fetch_page(fetcher, real[u], site) | {"url": u}, batch))
             for i, rec in enumerate(results):
                 if needs_render(rec) or render_mode == "always" and rec.get("status") == 200 and "word_count" in rec:
                     results[i] = rerender(rec, renderer if time.monotonic() < deadline else None, site)
             for rec in results:
                 u = rec["url"]
                 rec["depth"] = depth.get(u, 99)
-                target = rec.get("final_url") or u
+                target = u
+                if rec.get("final_url"):
+                    target = normalize_url(rec["final_url"])
+                    real[target] = rec["final_url"]
                 if target != u:
                     # Keep the redirect as its own record; the content belongs to the target only.
                     pages[u] = {k: rec.get(k) for k in ("url", "status", "final_url", "redirect_chain", "fetched_at", "depth")} | {
@@ -400,7 +414,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                 rec["in_sitemap"] = u in in_sitemap
                 pages[u] = rec
                 for link in rec.get("links_internal", []):
-                    v = link["url"]
+                    v = key(link["url"])
                     if urlparse(v).query and len(pages) > max_pages // 2:
                         continue
                     if v not in depth or depth[v] > rec["depth"] + 1:
@@ -418,12 +432,12 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     inlinks: dict[str, int] = {}
     anchors: dict[str, list[str]] = {}
     for rec in pages.values():
-        for link in {l["url"]: l for l in rec.get("links_internal", [])}.values():
-            if link["url"] != rec["url"]:
-                inlinks[link["url"]] = inlinks.get(link["url"], 0) + 1
+        for v, link in {key(l["url"]): l for l in rec.get("links_internal", [])}.items():
+            if v != rec["url"]:
+                inlinks[v] = inlinks.get(v, 0) + 1
                 if link["anchor"]:
-                    anchors.setdefault(link["url"], []).append(link["anchor"])
-    redirect_to = {u: p["final_url"] for u, p in pages.items() if p.get("kind") == "redirect" and p.get("final_url")}
+                    anchors.setdefault(v, []).append(link["anchor"])
+    redirect_to = {u: normalize_url(p["final_url"]) for u, p in pages.items() if p.get("kind") == "redirect" and p.get("final_url")}
     for src, n in list(inlinks.items()):
         target = redirect_to.get(src)
         if target and target != src:
@@ -442,7 +456,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     log("checking link targets and a sample of outbound links")
     unchecked = [u for u in inlinks if u not in status_of and not SKIP_EXT.search(urlparse(u).path) and allowed(u)][:150]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for u, st in zip(unchecked, pool.map(fetcher.head, unchecked)):
+        for u, st in zip(unchecked, pool.map(lambda u: fetcher.head(real[u]), unchecked)):
             status_of[u] = st
     externals = list(dict.fromkeys(l["url"] for p in pages.values() for l in p.get("links_external", [])))
     ext_sample = externals[:80]
@@ -453,12 +467,19 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         p["inlinks"] = inlinks.get(u, 0)
         p["inlink_anchors"] = sorted(set(anchors.get(u, [])))[:15]
 
+    # From here on every reference to a page uses its one real address.
+    for p in pages.values():
+        p["url"] = real.get(p["url"], p["url"])
+        for link in p.get("links_internal", []):
+            link["url"] = real[key(link["url"])]
+    status_of = {real.get(u, u): st for u, st in status_of.items()}
+    sitemaps["urls"] = [real.get(normalize_url(u), u) for u in sitemaps["urls"]]
     home_rec = pages.get(final_home, {})
     unrendered = sum(1 for p in pages.values() if p.get("unrendered"))
     return {
         "input_url": start_url,
         "start_url": start,
-        "final_url": final_home,
+        "final_url": real[final_home],
         "origin": origin,
         "domain": site,
         "https": final_home.startswith("https://"),
@@ -469,7 +490,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         "link_status": status_of,
         "external_status": ext_status,
         "external_total": len(externals),
-        "blocked_by_robots": blocked,
+        "blocked_by_robots": [real.get(u, u) for u in blocked],
         "render": {"mode": render_mode, "browser_available": renderer.available if renderer else None, "homepage_rendered": home_rec.get("rendered", False),
                    "unrendered": unrendered, "reason": render_reason(renderer) if unrendered else None},
         "requests": fetcher.requests,
