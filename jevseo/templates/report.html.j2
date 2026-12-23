@@ -326,19 +326,15 @@
     {% for p in pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ p.depth if p.depth != 99 else 'n/a' }}</td><td class="num">{{ p.words }}</td><td class="num">{{ p.inlinks }}</td><td>{{ (p.page_type or 'n/a') | replace('_', ' ') }}</td><td>{{ p.intent or 'n/a' }}</td><td class="num">{{ '%.2f' % p.importance if p.importance is not none else 'n/a' }}</td><td>{{ {'keep_or_improve': 'keep', 'merge_or_remove': 'merge or remove'}.get(p.action, (p.action or 'n/a') | replace('_', ' ')) }}</td></tr>{% endfor %}
   </table>
 </section>
-{% if not_checked %}
+{% if not_checked or not_read_lines %}
 <section class="section">
   <div class="kicker">Appendix</div>
-  <h2>Not checked, or only in part</h2>
-  <table><tr><th>Check</th><th>Why</th></tr>{% for titles, reason in not_checked %}<tr><td>{{ titles }}</td><td>{{ reason }}</td></tr>{% endfor %}</table>
-</section>
-{% endif %}
-{% if not_read_lines %}
-<section class="section">
-  <div class="kicker">Appendix</div>
-  <h2>Not read</h2>
+  <h2>What this audit did not see</h2>
+  {% if not_checked %}<h3>Not checked, or only in part</h3>
+  <table><tr><th>Check</th><th>Why</th></tr>{% for titles, reason in not_checked %}<tr><td>{{ titles }}</td><td>{{ reason }}</td></tr>{% endfor %}</table>{% endif %}
+  {% if not_read_lines %}<h3>Not read</h3>
   <p>Nothing on these pages was checked, so a missing finding does not mean that they are fine.</p>
-  <ul>{% for line in not_read_lines %}<li class="url">{{ line }}</li>{% endfor %}</ul>
+  <ul>{% for line in not_read_lines %}<li class="url">{{ line }}</li>{% endfor %}</ul>{% endif %}
 </section>
 {% endif %}
 <section class="section">

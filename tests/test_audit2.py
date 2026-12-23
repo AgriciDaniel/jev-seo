@@ -1565,6 +1565,11 @@ class NotReadTests(unittest.TestCase):
             for part in ("/private/shop", "/private/b", "/wall", "/api", "/login", "closed by robots.txt", "HTTP 403", "not an HTML page"):
                 self.assertIn(part, text, f"{name}: {part}")
 
+    def test_both_lists_share_one_page_of_the_pdf(self):
+        _, data = self.data()
+        page = next(part for part in ReportNotesTests.texts(self, data)["html"].split("<section") if "Not checked, or only in part" in part)
+        self.assertIn("<h3>Not read</h3>", page)
+
     def test_the_passed_list_says_how_much_was_read(self):
         _, data = self.data()
         self.assertRegex(cli.digest(data), r"## No issue detected by rule \(on the 1 page that was read; 5 were not, see Not read\)")
