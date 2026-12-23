@@ -94,7 +94,9 @@ class Fetcher:
             self._pace()
             try:
                 r = self.session.request(method, url, timeout=TIMEOUT, allow_redirects=False, **kw)
-            except (requests.RequestException, ValueError, AssertionError):  # urllib3 asserts on a pool closed under another thread
+            except (requests.RequestException, ValueError, AssertionError):
+                # The libraries below requests contain asserts, and requests passes an AssertionError on. One was
+                # reported from a link check (pull request 3); not reproduced, cause unknown. It must not end the audit.
                 return None
             if r.is_redirect and r.headers.get("location"):
                 history.append(r)

@@ -491,7 +491,8 @@ class RenderingTests(unittest.TestCase):
 
 class NetworkErrorTests(unittest.TestCase):
     def test_a_stray_library_error_in_the_link_check_does_not_end_the_audit(self):
-        """urllib3 can raise a bare AssertionError when a connection pool closes under a second thread."""
+        """An AssertionError is not a RequestException, so without a guard one link check would end the audit.
+        One was reported (pull request 3), not reproduced, cause unknown. Here it is raised by hand."""
         site = LocalSite(self, lambda path: html("Home page title here", "word " * 200 + '<a href="/a">a</a><a href="/b">b</a>') if path == "/" else html("Other page title"))
         real = crawl.requests.Session.request
 
