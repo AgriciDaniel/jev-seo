@@ -309,7 +309,7 @@ def doctor(_args) -> None:
         if report[mod] != "ok" and mod in REQUIRED:
             missing.append(mod)
     report["TYPESAFE_API_KEY"] = "present" if secret("TYPESAFE_API_KEY") else "missing: Jev judgments will be skipped"
-    report["PAGESPEED_API_KEY"] = "present" if secret("PAGESPEED_API_KEY") else "missing: PageSpeed runs unkeyed and may be rate limited"
+    report["PAGESPEED_API_KEY"] = "present" if secret("PAGESPEED_API_KEY") else "missing: PageSpeed runs without a key and often answers HTTP 429 (daily quota used up); a key is free"
     report["DATAFORSEO"] = "present (needed only for --full)" if secret("DATAFORSEO_USERNAME") and secret("DATAFORSEO_PASSWORD") else "missing: --full mode unavailable"
     print(json.dumps(report, indent=1))
     if missing:

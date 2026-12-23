@@ -104,7 +104,7 @@ bin/jevseo rescore jev-seo-reports/<dir>                        # rebuild findin
 | Page, site and keyword judgments | TypeSafe Jev API | 0.042 USD per million input tokens; about 0.00015 USD per page |
 | Rankings, keywords, competitors, backlinks, live SERPs, AI mentions (`--full`) | DataForSEO API | Reported per call; up to about 0.36 USD per site |
 
-Both paid APIs sit behind hard caps (`--jev-budget`, default 0.25 USD; `--dfs-budget`, default 1.00 USD) checked before every request, and every call is in the report's cost ledger. Keys come from the environment or a `.env` file (see [.env.example](.env.example)): `TYPESAFE_API_KEY`, optionally `PAGESPEED_API_KEY` (without it PageSpeed is often rate limited), and for `--full` `DATAFORSEO_USERNAME` and `DATAFORSEO_PASSWORD`. Without the TypeSafe key the audit still runs, marks the Jev sections as not assessed, and labels the score a partial audit.
+Both paid APIs sit behind hard caps (`--jev-budget`, default 0.25 USD; `--dfs-budget`, default 1.00 USD) checked before every request, and every call is in the report's cost ledger. Keys come from the environment or a `.env` file (see [.env.example](.env.example)): `TYPESAFE_API_KEY`, optionally `PAGESPEED_API_KEY` (free; without it PageSpeed often refuses with HTTP 429 because the shared daily quota is used up), and for `--full` `DATAFORSEO_USERNAME` and `DATAFORSEO_PASSWORD`. Without the TypeSafe key the audit still runs, marks the Jev sections as not assessed, and labels the score a partial audit.
 
 ## How far to trust it
 

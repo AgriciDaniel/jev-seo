@@ -764,5 +764,52 @@ class SkillFileTests(unittest.TestCase):
             cli.main(["render", str(tmp)])
 
 
+class SmallPointsTests(unittest.TestCase):
+    def local_finding(self, *types):
+        site = base.crawl_fixture()
+        checks.html_pages(site)[0]["schema_types"] = list(types)
+        judged = base.judged_fixture(site)
+        judged["site"]["serves_local_area"] = base.answer("noul", 0.95)
+        return "jev_local_schema" in {f["id"] for f in score.jev_findings(site, judged)}
+
+    def test_every_local_business_subtype_counts(self):
+        for kind in ("Hotel", "AutoRepair", "HairSalon", "https://schema.org/Bakery", "LocalBusiness", "Plumber"):
+            self.assertFalse(self.local_finding("WebSite", kind), kind)
+        for kind in ("Organization", "OnlineStore", "WebSite"):
+            self.assertTrue(self.local_finding(kind), kind)
+
+    def test_no_private_key_path(self):
+        from jevseo import env
+
+        self.assertEqual([p for p in env.key_files() if "Desktop" in p.parts], [])
+        for path in [*REPO.glob("*.md"), *(REPO / "jevseo").rglob("*.py")]:
+            self.assertNotIn("Desktop/Keys", path.read_text(encoding="utf-8"), path.name)
+
+    def test_no_long_dashes_in_the_repo(self):
+        files = [p for p in REPO.rglob("*") if p.is_file() and p.suffix in (".py", ".md", ".j2", ".css", ".yml", ".toml", ".svg", ".txt") and not {".git", ".venv", "jev-seo-reports"} & set(p.relative_to(REPO).parts)]
+        self.assertGreater(len(files), 25)
+        for path in files:
+            self.assertNotRegex(path.read_text(encoding="utf-8"), "[\u2013\u2014]", str(path))
+
+    def test_reports_say_what_impact_and_ids_mean(self):
+        from openpyxl import load_workbook
+
+        case = base.RenderTests()
+        self.addCleanup(case.doCleanups)
+        tmp, out = case.build()
+        rows = " ".join(str(c) for ws in load_workbook(out["xlsx"]) for row in ws.iter_rows(values_only=True) for c in row if c)
+        for text in (out["md"].read_text(encoding="utf-8"), (tmp / "report.html").read_text(encoding="utf-8"), rows):
+            self.assertIn("relative to this site", text)
+            self.assertIn("JEV- is only the tool", text)
+
+    def test_schema_fix_does_not_ask_to_remove_valid_markup(self):
+        self.assertNotIn("remove markup", checks.RULES["schema_required"][3])
+
+    def test_method_limits_match_the_code(self):
+        text = (REPO / "references" / "method.md").read_text(encoding="utf-8")
+        self.assertNotIn("No Search Console, analytics, backlink, keyword volume or SERP data", text)
+        self.assertNotIn("no\n  labelled evaluation set exists yet", text)
+
+
 if __name__ == "__main__":
     unittest.main()

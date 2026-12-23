@@ -140,7 +140,7 @@
 <section class="section">
   <div class="kicker">Priorities</div>
   <h2>What to fix first</h2>
-  <p class="lede">Impact combines severity, how many pages are affected and how important Jev judged those pages to be. Effort is a planning estimate, not a quote.</p>
+  <p class="lede">Impact combines severity, how many pages are affected and how important Jev judged those pages to be. Effort is a planning estimate, not a quote. {{ actions_note | safe }}</p>
   {{ chart('impact_effort', 'Each dot is one action; labelled dots are fix-first or high impact. Colour shows priority.') }}
   <table>
     <tr><th>ID</th><th>Action</th><th>Priority</th><th class="num">Impact</th><th>Effort</th><th class="num">Pages</th><th>By</th></tr>
@@ -181,7 +181,7 @@
   <h3>Top ranking keywords</h3>
   <table>
     <tr><th>Keyword</th><th class="num">Position</th><th class="num">Searches/mo</th><th>Ranking page</th><th class="num">Jev relevance</th></tr>
-    {% for k in dfs.ranked[:12] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ k.position if k.position is number else 'n/a' }}</td><td class="num">{{ '{:,}'.format(k.volume) if k.volume is number else 'n/a' }}</td><td class="url">{{ k.page }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else '–' }}</td></tr>{% endfor %}
+    {% for k in dfs.ranked[:12] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ k.position if k.position is number else 'n/a' }}</td><td class="num">{{ '{:,}'.format(k.volume) if k.volume is number else 'n/a' }}</td><td class="url">{{ k.page }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else 'n/a' }}</td></tr>{% endfor %}
   </table>
   {% if dfs.ranked_total and dfs.ranked_total > 12 %}<p class="caption">Showing 12 of {{ dfs.ranked_total }} ranking keywords; all are in the workbook.</p>{% endif %}
 </section>
@@ -193,7 +193,7 @@
   {% if dfs.opportunities %}
   <table>
     <tr><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th>Intent</th><th class="num">Jev relevance</th><th>Page to own it</th></tr>
-    {% for k in dfs.opportunities[:6] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ '{:,}'.format(k.volume) if k.volume is number else 'n/a' }}</td><td class="num">{{ k.difficulty if k.difficulty is not none else 'n/a' }}</td><td>{{ k.intent or '–' }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else '–' }}</td><td class="url">{{ k.target }}</td></tr>{% endfor %}
+    {% for k in dfs.opportunities[:6] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ '{:,}'.format(k.volume) if k.volume is number else 'n/a' }}</td><td class="num">{{ k.difficulty if k.difficulty is not none else 'n/a' }}</td><td>{{ k.intent or 'n/a' }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else 'n/a' }}</td><td class="url">{{ k.target }}</td></tr>{% endfor %}
   </table>
   {% else %}<p class="muted">No relevant keyword opportunities passed Jev's relevance filter.</p>{% endif %}
   {% if dfs.serps %}
@@ -270,7 +270,7 @@
   {% if invest_pages %}
   <table>
     <tr><th>Important but weak</th><th class="num">Importance</th><th class="num">Quality</th><th>Jev suggests</th></tr>
-    {% for p in invest_pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ '%.2f' % p.importance }}</td><td class="num">{{ '%.2f' % p.quality }}</td><td>{{ (p.action or '–') | replace('_', ' ') }}</td></tr>{% endfor %}
+    {% for p in invest_pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ '%.2f' % p.importance }}</td><td class="num">{{ '%.2f' % p.quality }}</td><td>{{ (p.action or 'n/a') | replace('_', ' ') }}</td></tr>{% endfor %}
   </table>
   {% else %}<p class="muted">No page is both important (0.5 or more) and weak (below 0.5).</p>{% endif %}
 </section>
@@ -305,7 +305,7 @@
   <div class="bots avoid">
     {% for bot, ok in search_bots.items() %}<span class="bot {{ 'yes' if ok else 'no' }}"><b>{{ '✓' if ok else '✕' }}</b> {{ bot }}<small>search</small></span>{% endfor %}
     {% for bot, ok in ai_bots.items() %}<span class="bot {{ 'yes' if ok else 'no' }}"><b>{{ '✓' if ok else '✕' }}</b> {{ bot }}<small>AI</small></span>{% endfor %}
-    <span class="bot {{ 'yes' if site.probes.llms_txt else 'na' }}"><b>{{ '✓' if site.probes.llms_txt else '–' }}</b> llms.txt<small>optional</small></span>
+    <span class="bot {{ 'yes' if site.probes.llms_txt else 'na' }}"><b>{{ '✓' if site.probes.llms_txt else '-' }}</b> llms.txt<small>optional</small></span>
   </div>
   {% elif c == 'performance' %}
   {{ chart('lighthouse', 'Lighthouse lab scores for the homepage (one synthetic load each)') }}
@@ -323,7 +323,7 @@
   <h2>Page inventory</h2>
   <table>
     <tr><th>Page</th><th class="num">Depth</th><th class="num">Words</th><th class="num">In</th><th>Type (Jev)</th><th>Intent (Jev)</th><th class="num">Import.</th><th>Action (Jev)</th></tr>
-    {% for p in pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ p.depth if p.depth != 99 else '–' }}</td><td class="num">{{ p.words }}</td><td class="num">{{ p.inlinks }}</td><td>{{ (p.page_type or '–') | replace('_', ' ') }}</td><td>{{ p.intent or '–' }}</td><td class="num">{{ '%.2f' % p.importance if p.importance is not none else '–' }}</td><td>{{ {'keep_or_improve': 'keep', 'merge_or_remove': 'merge or remove'}.get(p.action, (p.action or '–') | replace('_', ' ')) }}</td></tr>{% endfor %}
+    {% for p in pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ p.depth if p.depth != 99 else 'n/a' }}</td><td class="num">{{ p.words }}</td><td class="num">{{ p.inlinks }}</td><td>{{ (p.page_type or 'n/a') | replace('_', ' ') }}</td><td>{{ p.intent or 'n/a' }}</td><td class="num">{{ '%.2f' % p.importance if p.importance is not none else 'n/a' }}</td><td>{{ {'keep_or_improve': 'keep', 'merge_or_remove': 'merge or remove'}.get(p.action, (p.action or 'n/a') | replace('_', ' ')) }}</td></tr>{% endfor %}
   </table>
 </section>
 <section class="section">

@@ -267,7 +267,7 @@ def heatmap(cs: ChartSet, rows: list[str], cols: list[str], matrix: list[list[fl
         for j, v in enumerate(row):
             face = PANEL if v is None else CMAP(v)
             ax.add_patch(FancyBboxPatch((j + 0.06, i + 0.08), 0.88, 0.84, boxstyle="round,pad=0,rounding_size=0.08", color=face, linewidth=0))
-            label = "–" if v is None else f"{v:.2f}"
+            label = "n/a" if v is None else f"{v:.2f}"
             ax.text(j + 0.5, i + 0.5, label, ha="center", va="center", fontsize=7, color=INK if v is None or v < 0.6 else "#ffffff")
     ax.set_xlim(0, len(cols))
     ax.set_ylim(len(rows), 0)

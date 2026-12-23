@@ -54,10 +54,12 @@ homepage URL
   normal, thin page. Check the homepage text in the digest.
 - Page cap and time budget mean large sites are sampled. Orphan and depth
   findings only see links on crawled pages.
-- No Search Console, analytics, backlink, keyword volume or SERP data.
-  Nothing measures rankings, traffic or revenue.
-- Jev answers are uncalibrated model judgments for this task family; no
-  labelled evaluation set exists yet. Treat "to verify" answers as signals.
+- No Search Console or analytics data. Rankings, keyword volume, backlinks
+  and live results exist only with `--full` and are DataForSEO's data and
+  estimates, not measured visits. Nothing measures revenue.
+- Jev answers are uncalibrated model judgments for this task family. They
+  were compared with labels from a second model, not from people (see
+  evaluation.md). Treat "to verify" answers as signals.
 - Lighthouse lab scores vary run to run; field data exists only for sites
   with enough Chrome traffic.
 - No spreadsheet engine was available when building, so workbook formulas

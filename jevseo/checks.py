@@ -110,7 +110,7 @@ RULES = {
     "images_dimensions": ("performance", "low", "Images without width and height", "Set width and height so layout does not shift while images load.", "cls", 1, False),
     "no_structured_data": ("structured", "medium", "No structured data on the homepage", "Add JSON-LD describing the organisation and website (for example Organization and WebSite).", "sd", 2, False),
     "jsonld_errors": ("structured", "high", "Structured data that fails to parse", "Fix the JSON-LD syntax so search engines can read it.", "sd_general", 1, False),
-    "schema_required": ("structured", "low", "Structured data missing properties Google requires for rich results", "Add the missing required properties listed in the evidence, or remove markup that cannot be completed truthfully.", "sd", 1, False),
+    "schema_required": ("structured", "low", "Structured data missing properties Google requires for rich results", "Add the missing required properties if they are true for the page. Otherwise the markup can stay: it only means no rich result.", "sd", 1, False),
     "faq_rich_result_limited": ("structured", "info", "FAQPage markup no longer gives a rich result", "Google stopped showing FAQ rich results on 7 May 2026. Valid markup does no harm and can stay; there is no reason to add it for Google.", "sd_faq", 1, False),
     "og_missing": ("structured", "low", "Open Graph title or image missing", "Add og:title, og:description and og:image for link previews.", "og", 1, False),
     "hreflang_issues": ("structured", "medium", "hreflang annotations incomplete", "Each language version needs a self-reference and return links; add x-default where useful.", "hreflang", 2, False),

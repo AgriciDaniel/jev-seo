@@ -78,6 +78,7 @@ def write_md(vm: dict, path: Path) -> Path:
 
     add("## Priority actions\n")
     add(img(vm, "impact_effort", "Impact versus effort"))
+    add(vm["actions_note"] + "\n")
     add("| ID | Action | Priority | Impact | Effort | Pages | By | Verify |\n|---|---|---|---:|---|---:|---|---:|")
     for a in vm["actions"]:
         add(f"| {a['action_id']} | {cell(a['title'])}{' (quick win)' if a['quick_win'] else ''} | {a['priority']} {a['priority_text']} | {a['impact']} | {a['effort_text']} | {a['count']} | {a['by']} | {a['needs_review'] or ''} |")

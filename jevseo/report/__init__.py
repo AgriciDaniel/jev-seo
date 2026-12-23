@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from jevseo.parse import normalize_url
 from jevseo.report import charts
 
+ACTIONS_NOTE = "Impact is relative to this site: its top action is always 100. JEV- is only the tool's name in an ID; the By column says whether a rule, Jev or DataForSEO found it."
 PRIORITY_TEXT = {"P1": "Fix first", "P2": "Plan next", "P3": "When convenient"}
 EFFORT_TEXT = {1: "Hours", 2: "About a day", 3: "Several days", 4: "A project"}
 JEV_COLUMNS = [("helpfulness", "helpful"), ("specificity", "specific"), ("trust", "trust"), ("citable", "citable"), ("answer_first", "answer 1st"), ("title_fit", "title"), ("meta_fit", "meta"), ("clear_next_step", "next step")]
@@ -308,6 +309,7 @@ def view_model(d: dict, folder: Path) -> dict:
     return {
         "d": d,
         "robots_text": robots_text,
+        "actions_note": ACTIONS_NOTE,
         "good_to_know": good_to_know(d["findings"]),
         "render_note": unrendered_note(site.get("render") or {}),
         "domain": domain,

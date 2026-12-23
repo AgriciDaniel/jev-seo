@@ -5,6 +5,7 @@ prediction. The formulas are printed in the report's method section.
 """
 from __future__ import annotations
 
+import re
 from statistics import mean
 from urllib.parse import urlparse
 
@@ -57,6 +58,24 @@ def reach(f: dict, n_pages: int) -> float:
     return 1.0 if f["id"] in SITE_LEVEL else min(1.0, f["count"] / max(n_pages, 1))
 
 
+# schema.org LocalBusiness and every type below it, read from schema.org on 2026-12-23 (see references/facts.md).
+LOCAL_BUSINESS_TYPES = set("""
+AccountingService AdultEntertainment AmusementPark AnimalShelter ArchiveOrganization ArtGallery Attorney AutoBodyShop AutoDealer AutoPartsStore
+AutoRental AutoRepair AutoWash AutomatedTeller AutomotiveBusiness Bakery BankOrCreditUnion BarOrPub BeautySalon BedAndBreakfast BikeStore BookStore
+BowlingAlley Brewery CafeOrCoffeeShop Campground Casino ChildCare ClothingStore ComedyClub ComputerStore ConvenienceStore CovidTestingFacility DaySpa
+Dentist DepartmentStore Distillery DryCleaningOrLaundry Electrician ElectronicsStore EmergencyService EmploymentAgency EntertainmentBusiness
+ExerciseGym FastFoodRestaurant FinancialService FireStation Florist FoodEstablishment FurnitureStore GardenStore GasStation GeneralContractor
+GolfCourse GovernmentOffice GroceryStore HVACBusiness HairSalon HardwareStore HealthAndBeautyBusiness HealthClub HobbyShop HomeAndConstructionBusiness
+HomeGoodsStore Hospital Hostel Hotel HousePainter IceCreamShop IndividualPhysician InsuranceAgency InternetCafe JewelryStore LegalService Library
+LiquorStore LocalBusiness Locksmith LodgingBusiness MedicalBusiness MedicalClinic MensClothingStore MobilePhoneStore Motel MotorcycleDealer
+MotorcycleRepair MovieRentalStore MovieTheater MovingCompany MusicStore NailSalon NightClub Notary OfficeEquipmentStore Optician OutletStore PawnShop
+PetStore Pharmacy Physician PhysiciansOffice Plumber PoliceStation PostOffice ProfessionalService PublicSwimmingPool RadioStation RealEstateAgent
+RecyclingCenter Resort Restaurant RoofingContractor SelfStorage ShoeStore ShoppingCenter SkiResort SportingGoodsStore SportsActivityLocation
+SportsClub StadiumOrArena Store TattooParlor TelevisionStation TennisComplex TireShop TouristInformationCenter ToyStore TravelAgency VacationRental
+WholesaleStore Winery
+""".lower().split())
+
+
 def jev_finding(rule_id: str, urls: list[str], evidence: str, review: int, detail: dict | None = None, severity: str | None = None) -> dict:
     cat, sev, title, fix, src, effort = JEV_RULES[rule_id]
     sev = severity or sev
@@ -79,9 +98,9 @@ def jev_findings(crawl: dict, judged: dict) -> list[dict]:
             out.append(jev_finding("jev_entity_clarity", [home], f"Jev P(homepage states who, what and where) {ec['value']:.2f}", int(ec["band"] == "review"),
                                    severity=None if ec["band"] == "no" else "low"))
         local = site["serves_local_area"]
-        home_types = " ".join(next((p.get("schema_types", []) for p in crawl["pages"] if p.get("url") == home), [])).lower()
-        if local["value"] >= 0.5 and "localbusiness" not in home_types and not any(t in home_types for t in ("restaurant", "store", "dentist", "attorney", "plumber", "medical")):
-            out.append(jev_finding("jev_local_schema", [home], f"Serves a local area P(yes) {local['value']:.2f}; homepage schema: {home_types or 'none'}", int(local["band"] == "review")))
+        home_types = next((p.get("schema_types", []) for p in crawl["pages"] if p.get("url") == home), [])
+        if local["value"] >= 0.5 and not any(re.split(r"[/:#]", t.lower())[-1] in LOCAL_BUSINESS_TYPES for t in home_types):
+            out.append(jev_finding("jev_local_schema", [home], f"Serves a local area P(yes) {local['value']:.2f}; homepage schema: {' '.join(home_types).lower() or 'none'}", int(local["band"] == "review")))
 
     def collect(key, test, only=None):
         urls, review, ev = [], 0, []

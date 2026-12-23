@@ -48,8 +48,7 @@ free. `audit` and `run` crawl a site and spend credit, so they are not.
    values). Without the TypeSafe key, the audit still runs and marks the
    Jev sections as not assessed and the score as a partial audit; say so.
    Keys are read from the environment, then `$JEVSEO_ENV_FILE`, `./.env`,
-   the repository's `.env` (template: `.env.example`), then
-   `~/Desktop/Keys/.env`.
+   then the repository's `.env` (template: `.env.example`).
 3. **Audit live, and keep the user posted.** Before running anything, tell
    the user in one line that the audit has started, which site, and that it
    usually takes 1 to 4 minutes. Then start it **in the background** so the
