@@ -144,6 +144,38 @@ class ReportNeedsTests(unittest.TestCase):
                 self.assertEqual(called, [])
                 self.assertIn(f"{package} is broken", message)
 
+    def test_a_package_that_only_the_report_loads_stops_too(self):
+        """Installed but broken: found by the package check, and imported for the first time while the report is made."""
+        code = ("import sys; sys.path[:0] = sys.argv[1:4]; import test_jevseo as base; from jevseo import cli, crawl, dfs\n"
+                "crawl.crawl = lambda *a, **k: print('crawled') or base.crawl_fixture()\n"
+                "dfs.collect = lambda *a, **k: print('paid') or base.dfs_fixture()\n"
+                "cli.main(['run', 'https://example.org', '--full', '--no-jev', '--no-psi', '--out', sys.argv[4], '--formats', sys.argv[5]])")
+        for package, formats, stops in (("jinja2", "pdf", True), ("jinja2", "xlsx,md", False), ("openpyxl", "xlsx", True)):
+            with self.subTest(package=package, formats=formats), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / package).mkdir()
+                (Path(tmp) / package / "__init__.py").write_text(f"raise ImportError('broken {package} installation')", encoding="utf-8")
+                out = subprocess.run([sys.executable, "-c", code, tmp, str(REPO), str(REPO / "tests"), str(Path(tmp) / "out"), formats], capture_output=True, text=True, timeout=100)
+                self.assertEqual(out.stdout.split(), [] if stops else ["crawled", "paid"], out.stderr[-600:])
+                self.assertEqual(out.returncode, 1 if stops else 0, out.stderr[-600:])
+                if stops:
+                    self.assertIn(f"broken {package} installation", out.stderr)
+                    self.assertIn("pip install -r", out.stderr)
+                    self.assertIn("Nothing was crawled or paid", out.stderr)
+
+    def test_a_broken_template_stops_too(self):
+        from jevseo.report import pdf
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pdf, "TEMPLATES", Path(tmp)):
+            (Path(tmp) / "report.html.j2").write_text("{% if %}", encoding="utf-8")
+            called, message, _ = self.command("run")
+        self.assertEqual(called, [])
+        self.assertIn("TemplateSyntaxError", message)
+
+    def test_the_check_itself_makes_no_connection(self):
+        with mock.patch("socket.socket.connect", side_effect=AssertionError("connection")) as connect, mock.patch("socket.getaddrinfo", side_effect=AssertionError("lookup")) as lookup:
+            self.assertIsNone(cli.report_problem(cli.FORMATS))
+        self.assertEqual((connect.call_count, lookup.call_count), (0, 0))
+
     def test_an_unknown_format_stops(self):
         for formats in ("pfd", "pdf,docx", ""):
             with self.subTest(formats):

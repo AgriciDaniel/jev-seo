@@ -287,6 +287,7 @@ FORMATS = ["pdf", "xlsx", "md"]
 
 def report_problem(formats: list[str]) -> str | None:
     """Why these reports cannot be made here. Asked before the crawl and before anything is paid.
+    It loads the modules and the template that the report uses, because an installed package can still be broken.
     The PDF check writes a small one, because WeasyPrint can be installed and still miss a system library."""
     unknown = [f for f in formats if f not in FORMATS]
     if unknown:
@@ -294,10 +295,19 @@ def report_problem(formats: list[str]) -> str | None:
     try:
         need = "the charts (matplotlib)"
         import matplotlib  # noqa: F401
+        import jevseo.report  # noqa: F401
+        if "md" in formats:
+            need = "the Markdown report"
+            import jevseo.report.md  # noqa: F401
         if "xlsx" in formats:
             need = "the workbook (openpyxl)"
             import openpyxl  # noqa: F401
+            import jevseo.report.xlsx  # noqa: F401
         if "pdf" in formats:
+            need = "the report template (jinja2)"
+            from jevseo.report.pdf import template
+
+            template()
             need = "the PDF (WeasyPrint)"
             from weasyprint import HTML
 

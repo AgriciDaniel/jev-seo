@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 
 from jevseo import jev
 from jevseo.checks import RULES
@@ -36,9 +36,13 @@ def context(vm: dict) -> dict:
     }
 
 
-def render_html(vm: dict) -> str:
+def template() -> Template:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
-    return env.get_template("report.html.j2").render(**context(vm))
+    return env.get_template("report.html.j2")
+
+
+def render_html(vm: dict) -> str:
+    return template().render(**context(vm))
 
 
 def write_pdf(vm: dict, path: Path) -> Path:
