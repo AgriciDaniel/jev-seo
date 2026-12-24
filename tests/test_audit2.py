@@ -260,6 +260,18 @@ class ReportDataTests(unittest.TestCase):
                 note = self.visibility_note(**args)
                 self.assertEqual({phrase for phrase in phrases if phrase in note}, {expected}, note)
 
+    def test_an_answer_without_a_task_is_a_failed_call(self):
+        """An error for the whole request comes with HTTP 200 and no task. It is not an empty result."""
+        for body in ({"status_code": 50000, "status_message": "Internal Error", "tasks": None}, {"status_code": 40100, "status_message": "Internal Error", "tasks": []},
+                     {"status_code": 50000, "status_message": "Internal Error", "tasks": [{"status_code": 20000, "result": None}]}, {"status_code": 20000, "tasks": None}, {}, None):
+            with self.subTest(body), mock.patch.object(dfs, "secret", lambda name: "x"), mock.patch.object(dfs.requests, "post", lambda url, **kw: mock.Mock(status_code=200, json=lambda: body)):
+                client = dfs.DataForSEO(1.0)
+                self.assertIsNone(client.post(dfs.OVERVIEW, {}))
+                self.assertEqual((client.ledger["requests"], client.ledger["failed"], client.ledger["cost_usd"]), (1, 1, dfs.ESTIMATE[dfs.OVERVIEW]))
+                if body and "status_message" in body:
+                    self.assertIn(f"{body['status_code']} Internal Error", client.ledger["errors"][0])
+                self.assertIn("call failed", self.visibility_note((200, body)))
+
     def test_a_cap_reached_after_the_overview_is_not_the_reason(self):
         with mock.patch.object(dfs, "secret", lambda name: "x"), \
                 mock.patch.object(dfs.requests, "post", lambda url, **kw: mock.Mock(status_code=200, json=lambda: {"cost": 0.02, "tasks": [{"status_code": 20000, "result": None}]})):

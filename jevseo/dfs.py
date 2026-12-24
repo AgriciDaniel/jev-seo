@@ -73,9 +73,12 @@ class DataForSEO:
             r = requests.post(BASE + path, auth=self.auth, json=[task], timeout=120)
             data = r.json()
             cost = data.get("cost")
-            t = (data.get("tasks") or [{}])[0]
-            if r.status_code != 200 or (t.get("status_code") or 0) >= 40000:
-                raise RuntimeError(f"{t.get('status_code')} {t.get('status_message') or data.get('status_message')}")
+            t = (data.get("tasks") or [None])[0]
+            # An error may concern the task or the whole request; the second comes with HTTP 200 and without a task.
+            bad = next((x for x in (t, data) if x and (x.get("status_code") or 0) >= 40000), None)
+            if r.status_code != 200 or bad or not t:
+                bad = bad or t or data
+                raise RuntimeError(f"HTTP {r.status_code}, {bad.get('status_code')} {bad.get('status_message') or data.get('status_message') or 'no task in the answer'}")
             return (t.get("result") or [None])[0] or {}
         except Exception as err:  # noqa: BLE001  a failed call is recorded, never fatal
             with self.lock:
