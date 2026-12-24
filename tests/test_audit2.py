@@ -826,7 +826,7 @@ class DataForSEORequestTests(unittest.TestCase):
             return {"items": [{"target": target, "referring_domains": 5} for target in task["targets"]]}
         return {"items": [self.row(f"idea from {path}") | {"keyword_properties": {"keyword_difficulty": 9}, "search_intent_info": {"main_intent": "commercial"}}] if "keyword_" in path else []}
 
-    def collect(self, loc=2840, lang="en"):
+    def collect(self, loc=2840, lang="en", title="Home"):
         sent = []
 
         def post(client, path, task):
@@ -834,7 +834,7 @@ class DataForSEORequestTests(unittest.TestCase):
             return self.answer(path, task)
 
         with mock.patch.object(dfs, "secret", lambda name: "x"), mock.patch.object(dfs.DataForSEO, "post", post):
-            return dfs.collect("example.org", {"title": "Home"}, loc, lang, 1.0, log=lambda *_: None), sent
+            return dfs.collect("example.org", {"title": title}, loc, lang, 1.0, log=lambda *_: None), sent
 
     def test_paid_ads_are_not_rankings(self):
         out, sent = self.collect()
@@ -911,6 +911,23 @@ class DataForSEORequestTests(unittest.TestCase):
         self.assertNotIn("platform", task)
         self.assertEqual((task["location_code"], task["language_code"]), (2826, "en"))
         self.assertEqual({m["platform"] for m in out["mentions"]["items"]}, {"google", "chat_gpt"})
+
+    def test_a_title_without_a_word_sends_no_keyword_request(self):
+        whole = self.answer
+        for title, seeds in (("| Example", []), (" - Example", []), ("- | Example", []), ("", []), (None, []), ("Plumbers | Example", ["Plumbers"])):
+            with self.subTest(title), mock.patch.object(self, "answer", lambda path, task: {} if "ranked_keywords" in path else whole(path, task)):
+                out, sent = self.collect(title=title)
+                self.assertEqual(out["seeds"], seeds)
+                self.assertEqual([task.get("keyword") or task["keywords"] for path, task in sent if "keyword_" in path], ["Plumbers", ["Plumbers"]] if seeds else [])
+
+    def test_a_competitor_without_a_domain_is_dropped(self):
+        whole = self.answer
+        rows = [{"domain": d, "intersections": 9} for d in (None, "", " ", "www.")] + [{"intersections": 8}, {"domain": "rival.example", "intersections": 1}]
+        with mock.patch.object(self, "answer", lambda path, task: {"items": rows} if "competitors_domain" in path else whole(path, task)):
+            out, sent = self.collect()
+        self.assertEqual([task["targets"] for path, task in sent if "bulk_referring" in path], [["example.org", "rival.example"]])
+        self.assertEqual([task["target1"] for path, task in sent if "domain_intersection" in path], ["rival.example"])
+        self.assertEqual([c["domain"] for c in out["competitors_all"]], ["rival.example"])
 
     def list_price(self, path, task):
         if path.startswith("dataforseo_labs/"):

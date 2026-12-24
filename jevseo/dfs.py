@@ -155,7 +155,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     comps = [
         {"domain": bare(i.get("domain")), "shared_keywords": i.get("intersections"), "avg_position": i.get("avg_position"),
          "etv": ((i.get("full_domain_metrics") or {}).get("organic") or {}).get("etv"), "keywords": ((i.get("full_domain_metrics") or {}).get("organic") or {}).get("count")}
-        for i in items(comp)
+        for i in items(comp) if bare(i.get("domain")).strip()  # without a domain there is nothing to compare with
     ]
     out["competitors_all"] = [c for c in comps if c["domain"] != bare(domain)]
     out["competitors"] = [c for c in out["competitors_all"] if c["domain"] not in PLATFORMS][:8]
@@ -171,7 +171,8 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     rest = sorted((k for k in ranked if k not in strong), key=lambda k: (k.get("position") or 999))
     seeds = list(dict.fromkeys(k["keyword"] for k in strong + rest))[:3]
     if not seeds and homepage.get("title"):
-        seeds = [homepage["title"].split("|")[0].split(" - ")[0].strip()[:60]]
+        name = homepage["title"].split("|")[0].split(" - ")[0].strip()[:60]
+        seeds = [name] if any(c.isalnum() for c in name) else []  # "| Example" leaves nothing to ask about
     jobs = {"bulk": ("backlinks/bulk_referring_domains/live", {"targets": [domain] + rivals})}
     for i, s in enumerate(seeds):
         jobs[f"sugg{i}"] = ("dataforseo_labs/google/keyword_suggestions/live", {"keyword": s, **L, "limit": 30, "include_seed_keyword": True})
