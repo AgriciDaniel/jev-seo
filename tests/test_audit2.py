@@ -1815,10 +1815,23 @@ class NotReadTests(unittest.TestCase):
             for part in ("/private/shop", "/private/b", "/wall", "/api", "/login", "closed by robots.txt", "HTTP 403", "not an HTML page"):
                 self.assertIn(part, text, f"{name}: {part}")
 
-    def test_both_lists_share_one_page_of_the_pdf(self):
+    def test_both_short_lists_share_one_page_of_the_pdf(self):
+        """The pages as WeasyPrint lays them out. A long list may go on to the next page."""
+        from weasyprint import HTML
+
         _, data = self.data()
-        page = next(part for part in ReportNotesTests.texts(self, data)["html"].split("<section") if "Not checked, or only in part" in part)
-        self.assertIn("<h3>Not read</h3>", page)
+        document = HTML(string=ReportNotesTests.texts(self, data)["html"]).render()
+        pages = {}
+
+        def walk(entries):
+            for label, (page, *_), children, _ in entries:
+                pages.setdefault(label, []).append(page)
+                walk(children)
+
+        walk(document.make_bookmark_tree())
+        self.assertEqual(len(pages["What this audit did not see"]), 1)
+        self.assertEqual(pages["Not checked, or only in part"], pages["What this audit did not see"])
+        self.assertEqual(pages["Not read"], pages["What this audit did not see"])
 
     def test_the_passed_list_says_how_much_was_read(self):
         _, data = self.data()
@@ -1959,7 +1972,15 @@ class UntestedDetailTests(unittest.TestCase):
         self.assertEqual((status["/about"], status["/about/"]), (404, 200))
         self.assertEqual([self.path(u) for u in found["broken_internal_links"]["detail"]["targets"]], ["/about"])
 
-    def test_at_most_100_other_spellings_are_requested(self):
+    def test_every_failed_page_is_tried_in_its_other_spelling(self):
+        """During the crawl. The limit of 100 below is about the link check that follows."""
+        links = "".join(f'<a href="/p{i}">a</a><a href="/p{i}/">b</a>' for i in range(110))
+        site, pages, status, _ = self.crawl({"/": links, **{f"/p{i}/": "" for i in range(110)}}, max_pages=150)
+        self.assertEqual({pages.get(f"/p{i}/", {}).get("status") for i in range(110)}, {200})
+        self.assertEqual({status[f"/p{i}"] for i in range(110)}, {404})
+        self.assertEqual(sorted(site.gets.count(f"/p{i}/") for i in range(110)), [1] * 110)
+
+    def test_the_link_check_requests_at_most_100_other_spellings(self):
         table = {f"/p{i}{end}": "" for i in range(110) for end in ("", "/")}
         site = self.crawl({"/": "".join(f'<a href="{path}">p</a>' for path in table)} | table, max_pages=1)[0]
         self.assertEqual(len([h for h in site.hits if h.startswith("/p")]), 210)
@@ -1971,7 +1992,8 @@ class UntestedDetailTests(unittest.TestCase):
             _, pages, _, _ = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about/": shell}, render_mode="auto")
         self.assertTrue(pages["/about/"]["rendered"])
 
-    def test_no_second_spelling_after_the_time_budget(self):
+    def test_no_second_spelling_is_read_after_the_time_budget(self):
+        """The time budget ends the crawl. The link check that follows still asks for the status."""
         late = []
 
         class Clock:
@@ -1990,7 +2012,8 @@ class UntestedDetailTests(unittest.TestCase):
         with mock.patch.object(crawl, "time", Clock()):
             out = site.crawl()
         self.assertTrue(out["limits"]["hit_time_budget"])
-        self.assertNotIn("/about/", site.gets)
+        self.assertEqual((site.gets.count("/about/"), site.hits.count("/about/")), (0, 1))
+        self.assertNotIn("/about/", {self.path(p["url"]) for p in out["pages"]})
 
     def test_second_spelling_that_fails_too_is_read_once(self):
         site, _, status, _ = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a><a href="/x">x</a>', "/about/": (500, {"content-type": "text/html"}, "x"), "/x": '<a href="/y">y</a>', "/y": '<a href="/z">z</a>', "/z": ""})
