@@ -6,10 +6,12 @@ Found by a second audit of the whole skill, two independent cross-checks and rep
 
 Crashes and lost work:
 
-- Fixed: a `--full` run stopped without a PDF when DataForSEO had no rankings for the site, after the calls were paid for. Missing numbers now show as n/a in every format. Reported by sebastianbachmann and webworld-admin; the fix in the report template follows webworld-admin's approach.
-- When search visibility is not assessed, the scorecard now says why: `--full` was not used, DataForSEO had no ranking data, the ranking call failed, or the budget cap skipped it.
+- Fixed: a `--full` run stopped without a PDF when DataForSEO had no rankings for the site, after the calls were paid for. Missing numbers now show as n/a in the PDF, the Markdown report and the digest, and as empty cells in the workbook's tables. Reported by sebastianbachmann and webworld-admin; the fix in the report template follows webworld-admin's approach.
+- Fixed: a null in a DataForSEO answer stopped the audit after paid calls and before anything was saved. A ranking overview without a single number no longer counts as a perfect visibility score.
+- Fixed: an error that DataForSEO reports for a whole request passed for an empty result. It is now a failed call in the ledger.
+- When search visibility is not assessed, the scorecard now says why: `--full` was not used, the DataForSEO keys are missing, DataForSEO returned no ranking overview, the ranking call failed, or the budget cap skipped it.
 - Fixed: reading and writing files failed or gave garbled text on Windows. Every text file is now UTF-8, and CI has a Windows job. Reported by Mattiapastr and guobingke.
-- `run` checks that the report can be made before it crawls or pays, and stops with the fix if, for example, the Pango library is missing.
+- `run` checks that the report can be made before it crawls or pays, and stops with the fix if, for example, the Pango library is missing or an installed package is broken.
 - `bin/jevseo` uses the repository's `.venv` by itself. `doctor` exits with 1 and prints one install command when a required part is missing.
 - Fixed: a homepage that answers with something other than HTML stopped the run before any report.
 - Fixed: one page that failed in the browser ended JavaScript rendering for the rest of the site. Only a browser that cannot start does that now.
@@ -18,16 +20,16 @@ Crashes and lost work:
 Scores you can trust more:
 
 - A site where no page could be read gets no score. It used to get up to an A, because rules that never saw a page had nothing to deduct.
-- When the homepage or at least half of the pages could not be read, the grade is "incomplete". Any other partial audit carries the word partial beside its letter.
-- Every rule is now a finding, passed, or listed as not checked with the reason. A check that could not be made no longer counts as passed.
-- Every address that was found but not read is listed with the reason: the first 30 in the PDF, the Markdown report and the digest, all of them in the workbook.
+- When the homepage or at least half of the pages could not be read, the grade is "incomplete". Only pages that were tried count, and 200, 404 and 410 count as an answer, also when a 200 is not an HTML page. Any other partial audit carries the word partial beside its letter.
+- Every rule is now a finding, passed, or listed as not checked with the reason. A check that could not be made no longer counts as passed, and a site check without an answer, such as the redirect from HTTP to HTTPS, no longer counts as failed.
+- Every address that was found but not read is listed with the reason: the first 30 in the PDF, the Markdown report and the digest, all of them in the workbook. Addresses over the page cap, the depth or the time budget are only counted.
 - Notes without a deduction, such as blocked AI crawlers, appear under "Good to know" in every format. They were only in `audit.json`.
 
 Crawling and robots.txt:
 
-- robots.txt is read by the RFC 9309 rules on every Python version: wildcards, the longest match, and UTF-8 whatever the server says. The rules also apply to every redirect. Older Python versions ignored wildcards, so the crawler could open a page the site had closed.
+- robots.txt is read by the RFC 9309 rules on every Python version: wildcards, the longest match, and UTF-8 whatever the server says. The rules also apply to every redirect, except on the first request to the homepage, which is made before the file is known. Older Python versions ignored wildcards, so the crawler could open a page the site had closed.
 - A robots.txt that cannot be read, or is not saved as UTF-8, is a finding, and crawler access shows as unknown when its rules cannot be read. It used to look like a missing file or an open site.
-- Pages are requested and shown at their real address, final slash included. This removes false redirects, false broken links and false canonical findings. When only one spelling of an address works, the other is reported as a broken link.
+- Pages are requested and shown at their real address, final slash included. This removes false redirects, false broken links and false canonical findings. When only one spelling of an address works, the other is reported as a broken link, and a canonical is judged by the answer for its own spelling.
 
 Checks and data:
 

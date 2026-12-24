@@ -40,13 +40,15 @@ homepage URL
   with the reason in every format. It is never listed as passed.
 - Every address that was found and not read is listed with the reason in
   every format: closed by robots.txt (also as the target of a redirect),
-  refused, no answer, not HTML, another site. Addresses over the page cap,
-  the depth or the time budget are only counted.
-- Every page that was tried and not read makes the audit partial, with the
-  number and the answers. Only 200, 404 and 410 count as an answer about the
-  page; 202 and 405 are what some bot walls send. When the homepage is one
-  of them, or at least half of the pages are, the grade is "incomplete"
-  instead of a letter.
+  refused, no answer, not HTML, another site. Text formats stop after 30,
+  the workbook has all. Addresses over the page cap, the depth or the time
+  budget are only counted.
+- Every page that was tried and gave no answer about itself makes the audit
+  partial, with the number and the answers. Only 200, 404 and 410 count as
+  such an answer; 202 and 405 are what some bot walls send. A 200 that is not
+  HTML is listed as not read and still counts as an answer. When at least half
+  of the tried pages gave none, or the homepage could not be read (also when it
+  is not HTML), the grade is "incomplete" instead of a letter.
 - Impact: severity weight (10, 6, 3, 1) x (0.6 + 0.4 x reach) x (0.6 + 0.8
   x highest Jev importance of the affected pages), scaled so the top
   action is 100.
@@ -67,14 +69,16 @@ homepage URL
   high finding and still reads the pages it was asked to read.
 - `/about` and `/about/` count as one page. It is requested and shown the
   way the site writes it. When one of the two fails, the working one is
-  audited and links to the other are reported as broken (up to 100 such
-  addresses are checked). If both work with different content, or
+  audited and links to the other are reported as broken. The crawl tries
+  every page that fails in the other spelling, if a link or the sitemap uses
+  it; the link check after it requests up to 100 more. If both work with different content, or
   robots.txt closes the one seen first, the second one is not audited.
   Links that reach a page through a slash redirect are not reported.
 - A bot wall that answers HTTP 200 with a challenge page looks like a
   normal, thin page. Check the homepage text in the digest.
 - Page cap and time budget mean large sites are sampled. Orphan and depth
-  findings only see links on crawled pages.
+  findings only see links on crawled pages. The time budget ends the crawl;
+  the link check after it still runs, with its own limits.
 - No Search Console or analytics data. Rankings, keyword volume, backlinks
   and live results exist only with `--full` and are DataForSEO's data and
   estimates, not measured visits. Nothing measures revenue.
