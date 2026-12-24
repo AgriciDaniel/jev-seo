@@ -1415,6 +1415,17 @@ class TwoSpellingsTests(unittest.TestCase):
         _, _, _, found = self.crawl({"/": '<a href="/about/">good</a><a href="/about">bad</a>', "/about/": html("About us title", "word " * 200, '<link rel="canonical" href="/about">')})
         self.assertEqual([self.path(u) for u in found["canonical_broken"]["urls"]], ["/about/"])
 
+    def test_canonical_is_judged_by_its_own_spelling_beyond_the_page_cap(self):
+        links = '<a href="/about">a</a><a href="/about/">b</a>'
+        for works in ("/about", "/about/"):
+            for target in ("/about", "/about/"):
+                for cap in (1, 60):
+                    with self.subTest(works=works, canonical=target, cap=cap):
+                        home = html("Home page title here", links, f'<link rel="canonical" href="{target}">')
+                        _, _, status, found = self.crawl({"/": home, works: ""}, max_pages=cap)
+                        self.assertEqual((status[works], status[({"/about", "/about/"} - {works}).pop()]), (200, 404))
+                        self.assertEqual("canonical_broken" in found, target != works)
+
     def test_spelling_closed_by_robots_is_not_requested(self):
         site, pages, _, found = self.crawl({"/": '<a href="/about">a</a><a href="/about/">b</a>', "/about": ""}, robots="User-agent: *\nDisallow: /about/\n")
         self.assertNotIn("/about/", site.hits)

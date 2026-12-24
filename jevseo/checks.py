@@ -305,8 +305,8 @@ def run_checks(crawl: dict) -> list[dict]:
     status_by_key = {normalize_url(u): st for u, st in status.items()}
 
     def canon_bad(target: str) -> bool:
-        if target not in by_url and isinstance(status.get(target), int) and status[target] >= 400:
-            return True  # this exact spelling fails, whatever the other one does
+        if target not in by_url and isinstance(status.get(target), int):
+            return status[target] >= 400  # the answer for this exact spelling, whatever the other one does
         rec = by_key.get(normalize_url(target), {})
         st = rec.get("status") if rec else status_by_key.get(normalize_url(target))
         return rec.get("kind") == "redirect" or (isinstance(st, int) and st >= 400)
