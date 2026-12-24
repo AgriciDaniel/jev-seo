@@ -536,30 +536,69 @@ class PaidDataTests(unittest.TestCase):
                 self.assertTrue(cli.command_again(words, Path("new")).endswith(" run u --full --reuse-dfs new"))
         self.assertIn("--render never", cli.command_again(["run", "u", "--render", "never"], Path("new")))
 
+    def test_the_pool_drops_what_is_not_sent_and_waits_for_what_is(self):
+        for error in (KeyboardInterrupt(), TypeError("odd answer")):
+            with self.subTest(error=error):
+                lines, sent, started, release = [], [], threading.Event(), threading.Event()
+
+                def log(line):
+                    lines.append(line)
+                    release.set()
+
+                def request(n):
+                    started.set()
+                    release.wait(5)
+                    time.sleep(0.2)  # the pool drops the queue right after the line
+                    sent.append(n)
+
+                with self.assertRaises(type(error)), dfs.PaidPool(1, log) as pool:
+                    for n in range(3):
+                        pool.submit(request, n)
+                    started.wait(5)
+                    raise error
+                self.assertEqual((sent, len(lines)), ([0], 1))
+                self.assertIn("Stopping. Waiting for the paid DataForSEO requests that were already sent", lines[0])
+        lines = []
+        with dfs.PaidPool(1, lines.append) as pool:
+            done = [pool.submit(int, n) for n in range(3)]
+        self.assertEqual(([f.result() for f in done], lines), ([0, 1, 2], []))
+
     @unittest.skipIf(os.name == "nt", "sends the signal of Ctrl+C")
     def test_a_real_ctrl_c_keeps_the_answers_that_are_on_their_way(self):
+        """Four requests are submitted. With four workers all are sent, with two workers two wait in the queue and must never be sent.
+        Every answer comes only after the line that says so, or after five seconds when there is none."""
         code = """if True:
-            import os, signal, sys, time
+            import os, signal, sys, threading, time
             sys.path[:0] = sys.argv[1:3]
             import test_audit2 as t
             from unittest import mock
-            answers = t.DataForSEORequestTests()
+            answers, workers = t.DataForSEORequestTests(), int(sys.argv[4])
+            pool, log, sent, stopping = t.dfs.PaidPool, t.cli.log, threading.Barrier(workers), threading.Event()
+            def note(line):
+                log(line)
+                if line.startswith("Stopping"):
+                    stopping.set()
             def post(url, json, **kw):
                 path = url.removeprefix(t.dfs.BASE)
                 print(path, flush=True)
-                if path == "backlinks/summary/live":
-                    time.sleep(0.3)
+                if not stopping.is_set() and sent.wait(20) == 0:
                     os.kill(os.getpid(), signal.SIGINT)
-                    time.sleep(0.5)
+                stopping.wait(5)
+                time.sleep(0.5)
                 return mock.Mock(status_code=200, json=lambda: {"cost": 0.01, "tasks": [{"status_code": 20000, "result": [answers.answer(path, json[0])]}]})
             t.crawl.crawl = lambda *a, **k: t.base.crawl_fixture()
+            t.cli.log, t.dfs.PaidPool = note, lambda _, log: pool(workers, log)
             t.dfs.secret, t.dfs.requests.post = lambda name: "x", post
             t.cli.main(["audit", "https://example.org", "--full", "--no-jev", "--no-psi", "--out", sys.argv[3]])"""
-        out = subprocess.run([sys.executable, "-c", code, str(REPO), str(REPO / "tests"), str(self.out)], capture_output=True, text=True, timeout=100)
-        self.assertEqual(out.returncode, -2, out.stderr[-600:])
-        self.assertEqual((len(out.stdout.split()), len(self.saved()["answers"]), self.names()), (4, 4, [cli.PAID]))
-        self.assertIn("KeyboardInterrupt", out.stderr)
-        self.the_line(out.stderr)
+        for workers in (4, 2):
+            with self.subTest(workers=workers):
+                self.out = self.tmp / f"{workers} workers"
+                out = subprocess.run([sys.executable, "-c", code, str(REPO), str(REPO / "tests"), str(self.out), str(workers)], capture_output=True, text=True, timeout=100)
+                self.assertEqual(out.returncode, -2, out.stderr[-600:])
+                self.assertEqual((len(out.stdout.split()), len(self.saved()["answers"]), self.names()), (workers, workers, [cli.PAID]))
+                self.assertEqual(out.stderr.count("Stopping. Waiting for the paid DataForSEO requests"), 1)
+                self.assertIn("KeyboardInterrupt", out.stderr)
+                self.the_line(out.stderr)
 
 
 class ReportDataTests(unittest.TestCase):
