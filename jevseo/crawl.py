@@ -544,7 +544,8 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         p["inlink_anchors"] = sorted(set(anchors.get(u, [])))[:15]
 
     known = in_sitemap | {key(l["url"]) for p in pages.values() for l in p.get("links_internal", [])}
-    not_opened = sum(1 for u in known - set(pages) if not SKIP_EXT.search(urlparse(u).path))
+    # A link that leads to a closed address is listed by checks.not_read, so it is not counted here as well.
+    not_opened = sum(1 for u in known - set(pages) if not SKIP_EXT.search(urlparse(u).path) and status_of.get(u) != "blocked")
     # From here on every reference to a page uses its one real address; broken spellings keep their own.
     sitemaps["urls"] = [address(u) for u in sitemaps["urls"]]
     listed = set(sitemaps["urls"])

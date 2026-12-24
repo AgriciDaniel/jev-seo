@@ -1845,6 +1845,14 @@ class NotReadTests(unittest.TestCase):
     def test_link_beyond_the_page_cap_into_a_closed_folder(self):
         out = self.crawl({"/": '<a href="/go">g</a>', "/go": (301, {"location": "/private/a"}, "")}, robots="User-agent: *\nDisallow: /private/\n", max_pages=1)[0].crawl(max_pages=1)
         self.assertEqual([(self.path(r["url"]), r["reason"]) for r in checks.not_read(out)], [("/go", "leads to an address closed by robots.txt")])
+        self.assertEqual((out["limits"]["not_opened"], len(checks.not_read_lines(out))), (0, 1), "listed, so not counted a second time")
+
+    def test_listed_and_counted_addresses_add_up(self):
+        site = self.crawl({"/": '<a href="/go">g</a><a href="/next">n</a><a href="/last">l</a>', "/go": (301, {"location": "/private/a"}, ""), "/next": "", "/last": ""}, robots="User-agent: *\nDisallow: /private/\n")[0]
+        for cap, listed, counted in ((1, 1, 2), (60, 1, 0)):
+            with self.subTest(cap=cap):
+                out = site.crawl(max_pages=cap)
+                self.assertEqual((len(checks.not_read(out)), out["limits"]["not_opened"]), (listed, counted))
 
     def test_the_way_there_is_named_as_it_was_linked(self):
         site = self.crawl({"/": '<a href="/old/">g</a>', "/old/": (301, {"location": "/private/a"}, "")}, robots="User-agent: *\nDisallow: /private/\n")[0]
