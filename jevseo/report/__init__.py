@@ -179,8 +179,10 @@ def auto_narrative(d: dict) -> dict:
 
 def probe_text(probes: dict) -> dict[str, str]:
     """The site probes in words. None means the check could not be made, which is not "no"."""
-    status = probes["not_found_status"]
+    status, hv = probes["not_found_status"], probes["host_variant"]
     return {
+        "alternate": f"{hv['host']} -> " + ("not checked" if checks.alternate_host_unknown(probes) else "no public address" if not hv.get("exists", True)
+                                            else f"status {hv['status'] or 'n/a'}, redirects to preferred: {hv['redirects_to_canonical_host']}"),
         "https": "not checked" if probes["http_to_https"] is None else "yes" if probes["http_to_https"] else "no",
         "missing": "not checked" if status is None else str(status),
         "llms_txt": "not checked" if probes["llms_txt"] is None else "present" if probes["llms_txt"] else "not found",

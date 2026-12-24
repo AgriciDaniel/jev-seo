@@ -482,6 +482,12 @@ CLOSED = "the address used for this check leads to one closed by robots.txt"
 NO_ANSWER = "the address used for this check gave no answer"
 
 
+def alternate_host_unknown(probes: dict) -> bool:
+    """Whether nobody saw what the alternate host serves. A host name that does not exist serves nothing."""
+    hv = probes["host_variant"]
+    return hv["status"] is None and hv.get("exists", True) and not hv["redirects_to_canonical_host"]
+
+
 def not_checked(crawl: dict, findings: list[dict] = ()) -> dict[str, str]:
     """Rules that could not be checked, with the reason. A rule is a finding, not checked, or passed: never silently passed."""
     pages, probes, robots, status = html_pages(crawl), crawl["probes"], crawl["robots"], crawl["link_status"]
@@ -494,9 +500,11 @@ def not_checked(crawl: dict, findings: list[dict] = ()) -> dict[str, str]:
     if probes["not_found_status"] is None:
         out["soft_404"] = CLOSED if "missing_page" in closed else NO_ANSWER
     if probes["http_to_https"] is None:
-        out["no_https"] = CLOSED
-    if "alternate_host" in closed and not probes["host_variant"]["redirects_to_canonical_host"]:
-        out["host_variant"] = CLOSED
+        out["no_https"] = CLOSED if "http" in closed else NO_ANSWER
+    if alternate_host_unknown(probes):
+        out["host_variant"] = CLOSED if "alternate_host" in closed else NO_ANSWER
+    if NO_ANSWER in (out.get("no_https"), out.get("host_variant")):
+        out["host_temporary_redirect"] = NO_ANSWER
     if probes["llms_txt"] is None:
         out["llms_txt_missing"] = CLOSED if "llms_txt" in closed else NO_ANSWER
     if not is_open(robots):

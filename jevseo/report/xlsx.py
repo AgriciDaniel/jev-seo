@@ -233,7 +233,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         ["Final homepage URL", site["final_url"]],
         ["HTTPS", "yes" if site["https"] else "no"],
         ["HTTP redirects to HTTPS", vm["probe_text"]["https"]],
-        ["Alternate host", f"{site['probes']['host_variant']['host']} -> status {site['probes']['host_variant']['status']}, redirects to preferred: {site['probes']['host_variant']['redirects_to_canonical_host']}"],
+        ["Alternate host", vm["probe_text"]["alternate"]],
         ["Nonexistent URL status", site["probes"]["not_found_status"] or vm["probe_text"]["missing"]],
         ["robots.txt", vm["robots_text"]],
         ["Sitemaps declared", ", ".join(site["robots"]["sitemaps"]) or "none"],

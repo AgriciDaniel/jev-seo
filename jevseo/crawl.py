@@ -370,6 +370,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
 
     # Site-level probes: HTTP to HTTPS, host variant, soft 404, llms.txt
     # A probe that a redirect leads to a closed address is not followed: it is listed in "closed" and has no result (None).
+    # A probe without an answer has no result either.
     probes = {"closed": []}
 
     def probe(name: str, url: str) -> requests.Response | None:
@@ -380,12 +381,13 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
 
     http_home = "http://" + urlparse(final_home).netloc + "/"
     r = probe("http", http_home)
-    probes["http_to_https"] = True if r is not None and r.url.startswith("https://") else None if "http" in probes["closed"] else False
+    probes["http_to_https"] = True if r is not None and r.url.startswith("https://") else None if r is None or "http" in probes["closed"] else False
     probes["http_redirect_status"] = r.history[0].status_code if r is not None and r.history else None
     alt = urlparse(final_home).netloc
     alt = alt[4:] if alt.startswith("www.") else "www." + alt
-    r = probe("alternate_host", f"{urlparse(final_home).scheme}://{alt}/")
-    probes["host_variant"] = {"host": alt, "status": r.status_code if r is not None else None, "redirect_status": r.history[0].status_code if r is not None and r.history else None, "redirects_to_canonical_host": bool(r is not None and host_key(urlparse(r.url).netloc) == site and urlparse(r.url).netloc == urlparse(final_home).netloc)}
+    alt_home = f"{urlparse(final_home).scheme}://{alt}/"
+    r = probe("alternate_host", alt_home)
+    probes["host_variant"] = {"host": alt, "exists": fetcher._allowed_host(alt_home), "status": r.status_code if r is not None else None, "redirect_status": r.history[0].status_code if r is not None and r.history else None, "redirects_to_canonical_host": bool(r is not None and host_key(urlparse(r.url).netloc) == site and urlparse(r.url).netloc == urlparse(final_home).netloc)}
     junk = "".join(random.choices(string.ascii_lowercase, k=14))
     r = probe("missing_page", f"{origin}/jevseo-{junk}-not-found")
     probes["not_found_status"] = r.status_code if r is not None else None

@@ -1626,6 +1626,53 @@ class NotCheckedTests(unittest.TestCase):
         out["probes"] |= {"closed": ["alternate_host"], "host_variant": out["probes"]["host_variant"] | {"status": None, "redirects_to_canonical_host": False}}
         self.assertIn("closed by robots.txt", self.states(out)[1]["host_variant"])
 
+    def probe_timeouts(self, *silent, unknown=()):
+        """https://shop.example where some addresses never answer and some names do not exist."""
+
+        def request(session, method, url, **kw):
+            if any(url.startswith(start) for start in silent):
+                raise requests.Timeout("no answer")
+            r = requests.Response()
+            r.url, r.status_code, r._content, r._content_consumed = url, 404, b"", True
+            if url == "https://shop.example/":
+                _, headers, body = html("Home page title here")
+                r.status_code, r._content = 200, body.encode()
+                r.headers.update(headers)
+            elif url in ("http://shop.example/", "https://www.shop.example/"):
+                r.status_code, r.headers["location"] = 301, "https://shop.example/"
+            return r
+
+        with mock.patch.object(crawl.requests.Session, "request", request), mock.patch.object(crawl, "public_host", lambda host: host not in unknown):
+            out = crawl.crawl("https://shop.example/", render_mode="never", log=lambda *_: None)
+        return out, *self.states(out)
+
+    def test_https_check_without_an_answer(self):
+        out, hit, skipped, passed = self.probe_timeouts("http://")
+        self.assertIsNone(out["probes"]["http_to_https"])
+        self.assertNotIn("no_https", hit | set(passed))
+        self.assertIn("no answer", skipped["no_https"])
+        self.assertIn("no answer", skipped["host_temporary_redirect"], "nobody saw how it redirects")
+        self.assertIn("host_variant", passed)
+        self.assertEqual(audit_data(out)["scores"]["caps"], [])
+        self.assertIn("not checked", ReportNotesTests.texts(self, audit_data(out))["xlsx"].split("HTTP redirects to HTTPS")[1][:20])
+
+    def test_alternate_host_without_an_answer(self):
+        out, hit, skipped, passed = self.probe_timeouts("https://www.")
+        self.assertNotIn("host_variant", hit | set(passed))
+        self.assertIn("no answer", skipped["host_variant"])
+        self.assertIn("no answer", skipped["host_temporary_redirect"])
+        self.assertIn("no_https", passed)
+        self.assertIn("www.shop.example -> not checked", ReportNotesTests.texts(self, audit_data(out))["xlsx"])
+
+    def test_an_alternate_host_that_does_not_exist_serves_nothing(self):
+        """Most sites have no second name. That is an answer, not a gap."""
+        _, _, skipped, passed = self.probe_timeouts(unknown=("www.shop.example",))
+        self.assertLessEqual({"host_variant", "host_temporary_redirect", "no_https"}, set(passed), skipped)
+
+    def test_probes_that_answer_well_pass(self):
+        _, _, skipped, passed = self.probe_timeouts()
+        self.assertLessEqual({"host_variant", "host_temporary_redirect", "no_https"}, set(passed), skipped)
+
     def test_a_site_without_https_is_still_reported(self):
         out = base.crawl_fixture() | {"https": False}
         out["probes"] |= {"http_to_https": None}
