@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,7 +49,9 @@ def audit(args) -> Path:
     if problem:
         log(f"WARNING {problem} The audit goes on, because its data is kept and can be rendered later without a new crawl or cost.")
     out = Path(args.out) if args.out else default_out(args.url)
-    out.mkdir(parents=True, exist_ok=True)
+    problem = output_problem(out, [] if args.func is audit else args.formats.split(","))
+    if problem:
+        raise SystemExit(f"{problem}\nNothing was crawled or paid.")
     started = datetime.now(timezone.utc)
     timings = {}
 
@@ -284,6 +288,35 @@ def render(args) -> None:
 
 
 FORMATS = ["pdf", "xlsx", "md"]
+
+
+def output_problem(out: Path, formats: list[str]) -> str | None:
+    """Why the results cannot be written to this folder. Asked before the crawl and before anything is paid.
+    Creates the folder. Files of an earlier run are opened for writing and stay as they are, and the trial file has no name or is removed at once."""
+    names = ["audit.json", "digest.md"]
+    if formats:
+        names += [f"report.{f}" for f in formats] + (["report.html"] if "pdf" in formats else [])
+    path = out
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        folders = [out]
+        charts = out / "charts"
+        if formats and (charts.exists() or charts.is_symlink()):
+            folders.append(charts)
+        for path in [out / name for name in names]:
+            real = path.resolve()  # a link may lead to another folder
+            if real.is_dir():
+                return f"Cannot write {path}: a folder has that name. Move it away or choose another folder with --out."
+            if real.exists():
+                os.close(os.open(real, os.O_WRONLY))
+            elif real.parent not in folders:
+                folders.append(real.parent)
+        for path in folders:
+            with tempfile.TemporaryFile(dir=path) as trial:
+                trial.write(b"test")
+    except (OSError, RuntimeError) as err:  # RuntimeError: a link that leads to itself, before Python 3.13
+        return f"Cannot write {path}: {type(err).__name__}: {getattr(err, 'strerror', None) or err}. Choose another folder with --out."
+    return None
 
 
 def report_problem(formats: list[str]) -> str | None:

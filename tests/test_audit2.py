@@ -191,7 +191,7 @@ class ReportNeedsTests(unittest.TestCase):
 
 
 class BeforeTheSpendTests(unittest.TestCase):
-    """What the user typed is checked before the crawl and before anything is paid."""
+    """What the user typed and where the results go are checked before the crawl and before anything is paid."""
 
     command = ReportNeedsTests.command
 
@@ -219,6 +219,80 @@ class BeforeTheSpendTests(unittest.TestCase):
                     called, code, log = self.command(command, "--reuse-dfs", value)
                     self.assertEqual((called, code), ([], "2"))
                     self.assertIn("argument --reuse-dfs: the folder is empty", log)
+
+    def folder(self):
+        out = Path(tempfile.mkdtemp()) / "out"
+        self.addCleanup(shutil.rmtree, out.parent, True)
+        out.mkdir()
+        return out
+
+    def test_results_that_cannot_be_written_stop_before_the_crawl(self):
+        def a_folder(name):
+            return lambda out: (out / name).mkdir()
+
+        def a_file(name):
+            return lambda out: (out / name).write_text("x", encoding="utf-8")
+
+        cases = [("audit", "audit.json", a_folder("audit.json")), ("audit", "digest.md", a_folder("digest.md")), ("run", "audit.json", a_folder("audit.json")),
+                 ("run", "report.pdf", a_folder("report.pdf")), ("run", "report.html", a_folder("report.html")), ("run", "report.xlsx", a_folder("report.xlsx")),
+                 ("run", "report.md", a_folder("report.md")), ("run", "charts", a_file("charts"))]
+        for command, name, prepare in cases:
+            with self.subTest(command=command, name=name):
+                out = self.folder()
+                prepare(out)
+                called, message, _ = self.command(command, "--out", str(out))
+                self.assertEqual(called, [])
+                for part in (str(out / name), "--out", "Nothing was crawled or paid"):
+                    self.assertIn(part, message)
+                self.assertEqual(os.listdir(out), [name])
+
+    def test_an_output_folder_that_is_a_file_stops(self):
+        path = self.folder() / "notes.txt"
+        path.write_text("mine", encoding="utf-8")
+        for out in (path, path / "below"):
+            with self.subTest(out):
+                called, message, _ = self.command("audit", "--out", str(out))
+                self.assertEqual(called, [])
+                self.assertIn("Nothing was crawled or paid", message)
+        self.assertEqual(path.read_text(encoding="utf-8"), "mine")
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs permissions that hold")
+    def test_missing_permissions_stop(self):
+        out = self.folder()
+        (out / "charts").mkdir()
+        for path, mode in ((out, 0o500), (out / "charts", 0o500), (out / "audit.json", 0o400)):
+            if not path.exists():
+                path.write_text("{}", encoding="utf-8")
+            before = path.stat().st_mode
+            path.chmod(mode)
+            with self.subTest(path.name):
+                called, message, _ = self.command("run", "--out", str(out))
+                self.assertEqual(called, [])
+                self.assertIn("PermissionError", message)
+            path.chmod(before)
+
+    def test_only_the_files_of_this_run_are_checked(self):
+        for argv in (("audit",), ("run", "--formats", "md")):
+            with self.subTest(argv):
+                out = self.folder()
+                (out / "report.pdf").mkdir()
+                called, message, _ = self.command(*argv, "--out", str(out))
+                self.assertEqual(message, None)
+                self.assertIn("DataForSEO", called)
+
+    def test_the_output_check_changes_nothing(self):
+        out = self.folder()
+        (out / "charts").mkdir()
+        for name in ("audit.json", "report.xlsx", "charts/gauge.png"):
+            (out / name).write_text("earlier", encoding="utf-8")
+            os.utime(out / name, (1000, 1000))
+
+        def state():
+            return {str(p.relative_to(out)): (p.stat().st_mtime, p.read_text(encoding="utf-8")) for p in out.rglob("*") if p.is_file()}
+
+        before = state()
+        self.assertIsNone(cli.output_problem(out, cli.FORMATS))
+        self.assertEqual((state(), len(before)), (before, 3))
 
 
 class ReportDataTests(unittest.TestCase):
