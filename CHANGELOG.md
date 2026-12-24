@@ -11,7 +11,12 @@ Crashes and lost work:
 - Fixed: an error that DataForSEO reports for a whole request passed for an empty result. It is now a failed call in the ledger.
 - When search visibility is not assessed, the scorecard now says why: `--full` was not used, the DataForSEO keys are missing, DataForSEO returned no ranking overview, the ranking call failed, or the budget cap skipped it.
 - Fixed: reading and writing files failed or gave garbled text on Windows. Every text file is now UTF-8, and CI has a Windows job. Reported by Mattiapastr and guobingke.
-- `run` checks that the report can be made before it crawls or pays, and stops with the fix if, for example, the Pango library is missing or an installed package is broken.
+- `run` checks that the report can be made before it crawls or pays, and stops with the fix if, for example, the Pango library is missing or an installed package is broken. It makes a small chart, workbook and PDF with the real style sheet, and only checks the formats you asked for.
+- `audit` and `run` check that the results can be written before they crawl or pay. An `audit.json` that could not be written used to stop the run after the DataForSEO requests, with nothing saved.
+- `--dfs-budget` and `--jev-budget` accept only an amount of 0 or more. `NaN` used to be accepted, and then no request was ever over the cap.
+- An empty `--reuse-dfs`, for example from an unset variable, is an error. It used to start a new DataForSEO collection.
+- `--full` sends no keyword request when the site has no rankings and its title starts with a separator, and it drops competitors without a domain. Both used to send requests with an empty value.
+- When a DataForSEO answer has no total cost but its task reports one, the ledger takes the cost of the task, zero included. The estimate is used only when neither is reported.
 - `bin/jevseo` uses the repository's `.venv` by itself. `doctor` exits with 1 and prints one install command when a required part is missing.
 - Fixed: a homepage that answers with something other than HTML stopped the run before any report.
 - Fixed: one page that failed in the browser ended JavaScript rendering for the rest of the site. Only a browser that cannot start does that now.
