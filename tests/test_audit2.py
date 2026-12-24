@@ -503,6 +503,29 @@ class PaidDataTests(unittest.TestCase):
                 self.assertIn("Nothing was crawled or paid", str(stop))
                 self.assertEqual((sent, crawled, self.saved()), ([], 0, before))
 
+    def test_nothing_stays_reserved_whatever_order_the_answers_come_in(self):
+        """0.05 + 0.13 - 0.13 - 0.05 is just below zero in floats. The saved file then counted as damaged and could not be used again."""
+        second = ["ai_optimization/llm_mentions/search_mentions/live"]
+
+        def paid(url, json, **kw):
+            if second:
+                client.post(second.pop(), {})  # sent second, answered first
+            return mock.Mock(status_code=200, json=lambda: {"cost": 0.01, "tasks": [{"status_code": 20000, "result": [{}]}]})
+
+        client = dfs.DataForSEO(1.0)
+        with mock.patch.object(dfs.requests, "post", paid):
+            client.post("dataforseo_labs/google/ranked_keywords/live", {})
+        self.assertEqual((client.ledger["requests"], client.ledger["reserved_usd"]), (2, 0.0))
+
+    def test_a_call_that_fits_the_cap_exactly_is_sent(self):
+        """0.02 + 0.07 + 0.03 is 0.12000000000000001 in floats, so a cap of 0.12 skipped the last call."""
+        client = dfs.DataForSEO(0.12)
+        client.ledger |= {"cost_usd": 0.02, "reserved_usd": 0.07}
+        with mock.patch.object(dfs.requests, "post", side_effect=ConnectionError("no route")) as sent:
+            client.post("backlinks/summary/live", {})
+            client.post("serp/google/organic/live/advanced", {})
+        self.assertEqual((sent.call_count, client.ledger["skipped"]), (1, ["serp/google/organic/live/advanced"]))
+
     def test_requests_in_flight_when_the_run_was_killed_are_counted_as_paid(self):
         ledger = {"requests": 1, "cost_usd": 0.01, "reserved_usd": 0.05, "skipped_budget": 0, "failed": 1, "errors": [dfs.OVERVIEW + ": HTTP 500"], "calls": [{"endpoint": "a", "cost_usd": 0.01, "reported": True}]}
         client = dfs.DataForSEO(1.0, earlier={"answers": [], "dataforseo": {"ledger": ledger}})

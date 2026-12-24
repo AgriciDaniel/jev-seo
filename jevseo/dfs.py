@@ -171,12 +171,12 @@ class DataForSEO:
             return self.saved[key]
         est = ESTIMATE.get(path, 0.05)
         with self.lock:
-            if self.ledger["cost_usd"] + self.ledger["reserved_usd"] + est > self.budget:
+            if round(self.ledger["cost_usd"] + self.ledger["reserved_usd"] + est, 6) > self.budget:
                 self.ledger["skipped_budget"] += 1
                 self.ledger["skipped"].append(path)
                 return None
             self.ledger["requests"] += 1
-            self.ledger["reserved_usd"] += est
+            self.ledger["reserved_usd"] = round(self.ledger["reserved_usd"] + est, 6)
             self.keep()
         cost = result = None
         try:
@@ -200,7 +200,7 @@ class DataForSEO:
             return None
         finally:
             with self.lock:
-                self.ledger["reserved_usd"] -= est
+                self.ledger["reserved_usd"] = round(self.ledger["reserved_usd"] - est, 6)  # unrounded it can end just below zero
                 # A cost that nobody reported is charged at the estimate so the ledger never understates spend.
                 charged = est if cost is None else cost
                 self.ledger["cost_usd"] = round(self.ledger["cost_usd"] + charged, 6)
