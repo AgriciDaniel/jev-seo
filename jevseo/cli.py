@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -68,7 +69,7 @@ def audit(args) -> Path:
     dfs = None
     stage(3, f"location {args.location_code}, language {args.language}, budget ${args.dfs_budget:.2f}" if args.full else "skipped (add --full for rankings, keywords and backlinks)")
     t = time.monotonic()
-    if args.full and args.reuse_dfs:
+    if args.full and args.reuse_dfs is not None:
         prev = json.loads((Path(args.reuse_dfs) / "audit.json").read_text(encoding="utf-8"))
         if prev["site"]["domain"] != site["domain"] or not prev.get("dataforseo"):
             raise SystemExit(f"--reuse-dfs: {args.reuse_dfs} holds no DataForSEO data for {site['domain']}")
@@ -376,6 +377,24 @@ def doctor(_args) -> None:
         raise SystemExit(1)
 
 
+def usd(text: str) -> float:
+    """A spend cap. NaN is refused because every comparison with it is false, so nothing would ever be over the cap."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an amount in US dollars. Use 0 or more, for example 0.50.")
+    return value
+
+
+def reuse_folder(text: str) -> str:
+    """The folder for --reuse-dfs. An empty one, for example from an unset variable, must not start a new paid collection."""
+    if not text.strip():
+        raise argparse.ArgumentTypeError("the folder is empty. Name an earlier audit folder, or leave the option out to collect new data (paid).")
+    return text
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="jevseo", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(required=True)
@@ -388,15 +407,15 @@ def main(argv=None) -> None:
         p.add_argument("--time-budget", type=int, default=600, help="crawl time budget in seconds")
         p.add_argument("--render", choices=["auto", "always", "never"], default="auto")
         p.add_argument("--jev-pages", type=int, default=60, help="maximum pages sent to Jev")
-        p.add_argument("--jev-budget", type=float, default=0.25, help="hard Jev spend cap in USD")
+        p.add_argument("--jev-budget", type=usd, default=0.25, help="hard Jev spend cap in USD")
         p.add_argument("--no-jev", action="store_true")
         p.add_argument("--psi-pages", type=int, default=3, help="pages measured with PageSpeed Insights")
         p.add_argument("--no-psi", action="store_true")
         p.add_argument("--full", action="store_true", help="add DataForSEO rankings, keywords, competitors, backlinks, SERPs and AI mentions (paid per call)")
         p.add_argument("--location-code", type=int, default=2840, help="DataForSEO location code (2840 = United States)")
         p.add_argument("--language", default="en", help="DataForSEO language code")
-        p.add_argument("--dfs-budget", type=float, default=1.0, help="hard DataForSEO spend cap in USD")
-        p.add_argument("--reuse-dfs", metavar="DIR", help="with --full: reuse DataForSEO data from an earlier audit folder of the same site (no new spend)")
+        p.add_argument("--dfs-budget", type=usd, default=1.0, help="hard DataForSEO spend cap in USD")
+        p.add_argument("--reuse-dfs", type=reuse_folder, metavar="DIR", help="with --full: reuse DataForSEO data from an earlier audit folder of the same site (no new spend)")
 
     p = sub.add_parser("audit")
     audit_opts(p)

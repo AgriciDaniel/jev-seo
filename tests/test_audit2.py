@@ -190,6 +190,37 @@ class ReportNeedsTests(unittest.TestCase):
         self.assertLess(log.index("WARNING"), log.index("Auditing"))
 
 
+class BeforeTheSpendTests(unittest.TestCase):
+    """What the user typed is checked before the crawl and before anything is paid."""
+
+    command = ReportNeedsTests.command
+
+    def test_a_budget_must_be_an_amount(self):
+        """Every comparison with NaN is false, so a cap of NaN would let every request through."""
+        for flag in ("--dfs-budget", "--jev-budget"):
+            for value in ("NaN", "nan", "inf", "-inf", "1e999", "-1", "-0.01", "", " ", "one"):
+                with self.subTest(flag=flag, value=value):
+                    called, code, log = self.command("audit", f"{flag}={value}")
+                    self.assertEqual((called, code), ([], "2"))
+                    self.assertIn(f"argument {flag}: {value!r} is not an amount in US dollars", log)
+
+    def test_a_normal_budget_is_kept(self):
+        for value, amount in (("0", 0.0), ("0.5", 0.5), ("2", 2.0)):
+            with self.subTest(value), mock.patch.object(dfs, "collect", return_value=base.dfs_fixture()) as collect:
+                with mock.patch.object(crawl, "crawl", return_value=base.crawl_fixture()), tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()):
+                    cli.main(["audit", "https://example.org", "--full", "--no-jev", "--no-psi", "--dfs-budget", value, "--out", tmp])
+                self.assertEqual(collect.call_args.args[4], amount)
+
+    def test_an_empty_reuse_folder_is_an_error_and_not_a_new_collection(self):
+        """--reuse-dfs "$PREVIOUS" with an empty variable."""
+        for command in ("audit", "run"):
+            for value in ("", "  "):
+                with self.subTest(command=command, value=value):
+                    called, code, log = self.command(command, "--reuse-dfs", value)
+                    self.assertEqual((called, code), ([], "2"))
+                    self.assertIn("argument --reuse-dfs: the folder is empty", log)
+
+
 class ReportDataTests(unittest.TestCase):
     """Full-mode reports when DataForSEO answered only part of the calls."""
 
