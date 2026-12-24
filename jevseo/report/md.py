@@ -203,7 +203,7 @@ def write_md(vm: dict, path: Path) -> Path:
         x = vm["dfs"]
         add(f"- DataForSEO: {x['ledger']['requests']} requests, ${x['ledger']['cost_usd']:.4f}" + (f"; data reused from the collection at {x['reused_from']}" if x.get("reused_from") else "") + ". Rankings, volumes, difficulty and traffic (ETV) are DataForSEO estimates. No Search Console or analytics data was used.")
     else:
-        add("- No Search Console, analytics, backlink or keyword data was used (run with --full for DataForSEO).")
+        add(f"- No Search Console, analytics, backlink or keyword data was used ({vm['no_dfs']}).")
     if vm["render_note"]:
         add(f"- **{vm['render_note']}.**")
     add("- Scores rank work; they do not predict rankings or traffic.")

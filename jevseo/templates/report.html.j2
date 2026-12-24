@@ -352,7 +352,7 @@
   <ul>
     {% if not_judged %}<li>{{ not_judged | length }} pages were not judged by Jev (request failed or budget cap reached); they carry no Jev findings, which is not the same as passing.</li>{% endif %}
     <li>The crawl covered {{ n_fetched }} URLs{% if site.limits.hit_page_cap %}, stopping at the page cap, so site-wide counts describe a sample{% endif %}. Orphan and depth findings only see links on crawled pages.</li>
-    {% if dfs %}<li>Rankings, keywords and backlinks come from DataForSEO's databases, not from Search Console or analytics. Nothing here measures actual visits or revenue.</li>{% else %}<li>No Search Console, analytics, backlink or keyword data was used (run with --full for DataForSEO). Nothing here measures rankings, traffic or revenue.</li>{% endif %}
+    {% if dfs %}<li>Rankings, keywords and backlinks come from DataForSEO's databases, not from Search Console or analytics. Nothing here measures actual visits or revenue.</li>{% else %}<li>No Search Console, analytics, backlink or keyword data was used ({{ no_dfs }}). Nothing here measures rankings, traffic or revenue.</li>{% endif %}
     {% if render_note %}<li><b>{{ render_note }}.</b></li>{% endif %}
     <li>PageSpeed lab scores vary between runs. Field data exists only for sites with enough Chrome traffic.</li>
     <li>Rules marked heuristic are editorial conventions, not search engine requirements.</li>

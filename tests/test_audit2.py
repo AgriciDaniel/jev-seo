@@ -248,17 +248,61 @@ class ReportDataTests(unittest.TestCase):
         empty = (200, {"cost": 0.01, "tasks": [{"status_code": 20000, "result": None}]})
         error = (500, {"cost": 0, "tasks": [{"status_code": 50000, "status_message": "Internal Error"}]})
         cases = [
-            ("no data", "returned no ranking data", {"overview": empty}),
-            ("no data, all other calls failed", "returned no ranking data", {"overview": empty, "others": error}),
+            ("no data", "returned no ranking overview", {"overview": empty}),
+            ("no data, all other calls failed", "returned no ranking overview", {"overview": empty, "others": error}),
             ("call failed", "call failed", {"overview": error}),
             ("all calls failed", "call failed", {"overview": error, "others": error}),
             ("skipped by the cap", "budget cap", {"overview": empty, "budget": 0.0}),
         ]
-        phrases = {"returned no ranking data", "call failed", "budget cap"}
+        phrases = {"returned no ranking overview", "call failed", "budget cap"}
         for name, expected, args in cases:
             with self.subTest(name):
                 note = self.visibility_note(**args)
                 self.assertEqual({phrase for phrase in phrases if phrase in note}, {expected}, note)
+
+    def full_audit(self, answers, keys="x"):
+        """The real audit and rescore commands with --full. `answers` maps a part of the address to the result. Returns the data, the digest and the texts of all reports."""
+
+        def post(url, **kw):
+            result = next((r for part, r in answers.items() if part in url), None)
+            return mock.Mock(status_code=200, json=lambda: {"cost": 0, "status_code": 20000, "tasks": [{"status_code": 20000, "result": result}]})
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with mock.patch.object(crawl, "crawl", lambda *a, **k: base.crawl_fixture()), mock.patch.object(dfs, "secret", lambda name: keys), \
+                mock.patch.object(dfs.requests, "post", side_effect=post) as calls, redirect_stderr(io.StringIO()):
+            cli.main(["audit", "https://example.org", "--full", "--no-psi", "--no-jev", "--out", str(tmp)])
+            first, n = json.loads((tmp / "audit.json").read_text(encoding="utf-8")), calls.call_count
+            cli.main(["rescore", str(tmp)])
+        data = json.loads((tmp / "audit.json").read_text(encoding="utf-8"))
+        self.assertEqual((calls.call_count, data["scores"]["notes"]), (n, first["scores"]["notes"]), "rescore pays nothing and says the same")
+        return data, ReportNotesTests.texts(self, data) | {"digest": cli.digest(data)}, n
+
+    def test_rankings_without_an_overview_are_not_denied(self):
+        row = {"keyword_data": {"keyword": "plumber", "keyword_info": {"search_volume": 500}}, "ranked_serp_element": {"serp_item": {"type": "organic", "rank_group": 7, "url": "https://example.org/"}}}
+        data, texts, _ = self.full_audit({"ranked_keywords": [{"total_count": 1, "items": [row]}]})
+        self.assertEqual((data["dataforseo"]["overview"], len(data["dataforseo"]["ranked"])), (None, 1))
+        self.assertIn("ranks: plumber | position 7", texts["digest"])
+        note = data["scores"]["notes"]["visibility"]
+        self.assertIn("no ranking overview", note)
+        for name, text in texts.items():
+            self.assertNotIn("no ranking data", text, name)
+
+    def test_missing_keys_are_not_answered_with_the_same_command(self):
+        """--full was used. Only the keys are missing, so no text may ask for --full again."""
+        data, texts, paid = self.full_audit({}, keys=None)
+        self.assertEqual((data["run"]["options"]["full"], paid), (True, 0))
+        for name, text in texts.items():
+            self.assertNotIn("run with --full", text, name)
+        self.assertIn("DATAFORSEO_USERNAME", data["scores"]["notes"]["visibility"])
+        for name in ("md", "html", "xlsx"):
+            self.assertIn("DATAFORSEO_USERNAME", texts[name], name)
+
+    def test_an_audit_without_full_still_says_how_to_get_rankings(self):
+        data = audit_data(base.crawl_fixture())
+        self.assertIn("run with --full", data["scores"]["notes"]["visibility"])
+        for name, text in ReportNotesTests.texts(self, data).items():
+            self.assertIn("run with --full", text, name)
 
     def test_an_answer_without_a_task_is_a_failed_call(self):
         """An error for the whole request comes with HTTP 200 and no task. It is not an empty result."""
@@ -281,7 +325,7 @@ class ReportDataTests(unittest.TestCase):
         self.assertEqual((client.ledger["requests"], client.ledger["skipped_budget"]), (1, 1))
         site = base.crawl_fixture()
         s = score.score(site, [], base.judged_fixture(site), None, base.dfs_fixture() | {"overview": None, "ledger": client.ledger})
-        self.assertIn("returned no ranking data", s["notes"]["visibility"])
+        self.assertIn("returned no ranking overview", s["notes"]["visibility"])
 
 
 class EncodingTests(unittest.TestCase):

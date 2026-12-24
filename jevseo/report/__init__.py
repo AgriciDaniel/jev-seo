@@ -326,10 +326,11 @@ def view_model(d: dict, folder: Path) -> dict:
     robots = site["robots"]
     from jevseo.checks import good_to_know, unrendered_note
     from jevseo.psi import savings_text
-    from jevseo.score import grade_text
+    from jevseo.score import grade_text, no_dataforseo_reason
 
     return {
         "d": d,
+        "no_dfs": no_dataforseo_reason(d.get("dataforseo")),
         "robots_text": checks.robots_state(robots),
         "bot_access": checks.robots_access(robots),
         "actions_note": ACTIONS_NOTE,

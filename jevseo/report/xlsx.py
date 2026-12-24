@@ -335,7 +335,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         ["Impact", "Severity weight (10/6/3/1) x (0.6 + 0.4 x reach) x (0.6 + 0.8 x max Jev importance of affected pages), scaled to 100. " + vm["actions_note"].replace("By column", "Judged by column")],
         ["Jev bands", "Choice and Score decisive at confidence >= 0.80; Noul decisive at P(yes) >= 0.80 or <= 0.20; everything else needs a human check."],
         ["Jev ledger", str(vm["ledger"])],
-        ["DataForSEO", f"{vm['dfs']['ledger']['requests']} requests, ${vm['dfs']['ledger']['cost_usd']:.4f} as reported per call; volumes, difficulty and ETV are DataForSEO estimates" if vm.get("dfs") else "Not used (run with --full)"],
+        ["DataForSEO", f"{vm['dfs']['ledger']['requests']} requests, ${vm['dfs']['ledger']['cost_usd']:.4f} as reported per call; volumes, difficulty and ETV are DataForSEO estimates" if vm.get("dfs") else f"Not used ({vm['no_dfs']})"],
         ["Status authority", "The Actions sheet Status column is the only editable status. Summary counts update from it. PDF and Markdown are dated snapshots."],
         ["Limits", "No Search Console, analytics, backlink or keyword volume data. Scores are an internal rubric, not ranking or traffic predictions. Jev answers are model judgments, not measurements."],
     ]
