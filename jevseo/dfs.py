@@ -53,11 +53,73 @@ def bare(domain: str | None) -> str:
 
 def amount(cost) -> float | None:
     """A cost as DataForSEO reported it, zero included. None for a null and for anything that cannot be added up."""
-    return float(cost) if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0 else None
+    return float(cost) if is_number(cost) and cost >= 0 else None
+
+
+def is_number(value) -> bool:
+    """True and False are numbers to Python, but not amounts, positions or volumes."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def request_key(path: str, task: dict) -> str:
     return json.dumps([path, task], sort_keys=True)
+
+
+# What the audit and the reports read from saved data. A field with ? may be missing or null, `any` only has to be there.
+KEYWORD = {"keyword": str, "position?": "number", "volume?": "number", "difficulty?": "number", "cpc?": "number", "etv?": "number", "intent?": str, "url?": str, "source?": str}
+LEDGER = {"requests": "amount", "cost_usd": "amount", "failed": "amount", "skipped_budget": "amount", "skipped?": [str], "errors?": [str], "calls?": [{"endpoint": str}]}
+SAVED = {
+    "location_code": "number", "language_code": str, "ledger": LEDGER, "overview": any, "ranked": any,
+    "overview?": {f"{k}?": "number" for k in ("count", "etv", "pos_1", "pos_2_3", "pos_4_10", "pos_11_20", "pos_21_30", "pos_31_40", "pos_41_50", "pos_51_60", "pos_61_70", "pos_71_80", "pos_81_90", "pos_91_100")},
+    "ranked?": [KEYWORD], "ranked_total?": "number", "opportunities?": [KEYWORD],
+    "competitors?": [{"domain": str, "shared_keywords": any}],
+    "competitors_all?": [{"domain": str, "shared_keywords?": "number", "avg_position?": "number", "keywords?": "number", "etv?": "number"}],
+    "referring_domains?": [{"domain": str, "referring_domains": any, "referring_domains?": "number"}],
+    "backlinks?": {f"{k}?": "number" for k in ("rank", "backlinks", "referring_domains", "broken_backlinks", "broken_pages")},
+    "serps?": [{"keyword": str, "features": [str], "top": [{"position": any, "position?": "number", "domain": str}], "own_position": any, "own_position?": "number",
+                "ai_overview": any, "ai_overview_cites_site": any, "ai_overview_domains": [str]}],
+    "mentions?": {"total?": "number", "items?": [{"platform?": str, "model?": str, "question?": str, "ai_search_volume?": "number", "sources?": [str]}]},
+}
+# What a restart reads from the file of a run that stopped while it was collecting.
+PARTIAL = {"dataforseo": {"location_code": "number", "language_code": str,
+                          "ledger": LEDGER | {"reserved_usd": "amount", "errors": [str], "calls": [{"endpoint": str, "cost_usd": "amount", "requests?": "amount"}]}},
+           "answers": [{"endpoint": str, "task": dict, "result": dict}]}
+
+
+def check_shape(value, shape, name: str) -> None:
+    """Raises ValueError with the name of the first part that is missing or is not what the code reads."""
+    if isinstance(shape, dict):
+        check_shape(value, dict, name)
+        for key, part in shape.items():
+            field = key.removesuffix("?")
+            if key != field and value.get(field) is None:
+                continue
+            if field not in value:
+                raise ValueError(f"{name}.{field} is missing")
+            check_shape(value[field], part, f"{name}.{field}")
+    elif isinstance(shape, list):
+        check_shape(value, list, name)
+        for i, item in enumerate(value):
+            check_shape(item, shape[0], f"{name}[{i}]")
+    elif not (shape is any or (shape == "number" and is_number(value)) or (shape == "amount" and amount(value) is not None) or (isinstance(shape, type) and isinstance(value, shape))):
+        raise ValueError(f"{name} is damaged")
+
+
+def check_saved(record: dict) -> None:
+    """Whether saved data can be used, asked before the crawl. Raises an error when it cannot. Sends nothing.
+    Partial data is a list of raw answers, so it goes through collect() itself, with no budget and without saving anything."""
+    data = record.get("dataforseo")
+    if record.get("partial"):
+        check_shape(record, PARTIAL, "file")
+        answers = record["answers"]
+        # Without rankings the keyword comes from the homepage, which is not read yet. It is the one that was asked about.
+        title = next((a["task"].get("keyword") for a in answers if "keyword_suggestions" in a["endpoint"]), None)
+        data = collect(record["site"]["domain"], {"title": title}, data["location_code"], data["language_code"], 0.0, log=lambda line: None, earlier=record)
+        if not data["available"]:
+            return  # without the keys nothing is collected, and the caller stops for that reason
+    elif data is None or (isinstance(data, dict) and not data.get("available")):
+        raise ValueError("it holds no DataForSEO data")
+    check_shape(data, SAVED, "dataforseo")
 
 
 class PaidPool(ThreadPoolExecutor):
@@ -82,16 +144,17 @@ class DataForSEO:
         self.budget = budget_usd
         self.log = log
         self.lock = threading.Lock()
-        self.ledger = {"requests": 0, "cost_usd": 0.0, "reserved_usd": 0.0, "skipped_budget": 0, "failed": 0, "errors": [], "calls": []}
+        self.ledger = {"requests": 0, "cost_usd": 0.0, "reserved_usd": 0.0, "skipped_budget": 0, "skipped": [], "failed": 0, "errors": [], "calls": []}
         self.save = save
         self.answers = list(earlier["answers"]) if earlier else []
         self.saved = {request_key(a["endpoint"], a["task"]): a["result"] for a in self.answers}
         if earlier:
             old = earlier["dataforseo"]["ledger"]
             unanswered = round(old["reserved_usd"], 6)  # sent when the run was killed; charged at the estimate, like every cost nobody reported
+            waiting = max(1, old["requests"] - sum(c.get("requests", 1) for c in old["calls"]))
             self.ledger |= {"requests": old["requests"], "cost_usd": round(old["cost_usd"] + unanswered, 6), "failed": old["failed"],
                             "errors": ["before the restart: " + e.removeprefix("before the restart: ") for e in old["errors"]],
-                            "calls": old["calls"] + ([{"endpoint": "sent, but no answer was saved", "cost_usd": unanswered, "reported": False}] if unanswered else [])}
+                            "calls": old["calls"] + ([{"endpoint": "sent, but no answer was saved", "requests": waiting, "cost_usd": unanswered, "reported": False}] if unanswered else [])}
 
     def keep(self) -> None:
         """Call with the lock held."""
@@ -110,7 +173,9 @@ class DataForSEO:
         with self.lock:
             if self.ledger["cost_usd"] + self.ledger["reserved_usd"] + est > self.budget:
                 self.ledger["skipped_budget"] += 1
+                self.ledger["skipped"].append(path)
                 return None
+            self.ledger["requests"] += 1
             self.ledger["reserved_usd"] += est
             self.keep()
         cost = result = None
@@ -136,7 +201,6 @@ class DataForSEO:
         finally:
             with self.lock:
                 self.ledger["reserved_usd"] -= est
-                self.ledger["requests"] += 1
                 # A cost that nobody reported is charged at the estimate so the ledger never understates spend.
                 charged = est if cost is None else cost
                 self.ledger["cost_usd"] = round(self.ledger["cost_usd"] + charged, 6)

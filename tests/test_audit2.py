@@ -1,11 +1,13 @@
 """Regression tests for the bugs found in the December 2026 audit. Offline: no network, no spend."""
 from __future__ import annotations
 
+import argparse
 import gc
 import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -325,6 +327,34 @@ class BeforeTheSpendTests(unittest.TestCase):
                 self.assertIn("PermissionError", message)
             path.chmod(before)
 
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs permissions that hold")
+    def test_every_existing_file_that_a_run_overwrites_is_checked(self):
+        """The names come from a real run, so a new chart or report file is covered without a change here."""
+        case = base.RenderTests()
+        self.addCleanup(case.doCleanups)
+        made, _ = case.build(full=True)
+        names = sorted(str(p.relative_to(made)) for p in made.rglob("*") if p.is_file())
+        self.assertIn(os.path.join("charts", "gauge.png"), names)
+        for name in {*names, "audit.json", "digest.md", cli.PAID, cli.PAID + ".tmp"} - {"narrative.json"}:
+            with self.subTest(name):
+                out = self.folder()
+                (out / "charts").mkdir()
+                (out / name).write_text("earlier", encoding="utf-8")
+                (out / name).chmod(0o400)
+                called, message, _ = self.command("run", "--full", "--out", str(out))
+                self.assertEqual(called, [])
+                for part in (str(out / name), "PermissionError", "Nothing was crawled or paid"):
+                    self.assertIn(part, message)
+                self.assertEqual(((out / name).read_text(encoding="utf-8"), (out / name).stat().st_mode & 0o777), ("earlier", 0o400))
+
+    def test_a_folder_with_the_name_of_a_chart_stops(self):
+        out = self.folder()
+        (out / "charts" / "gauge.png").mkdir(parents=True)
+        called, message, _ = self.command("run", "--formats", "md", "--out", str(out))
+        self.assertEqual(called, [])
+        self.assertIn(str(out / "charts" / "gauge.png"), message)
+        self.assertIn("DataForSEO", self.command("audit", "--out", str(out))[0], "audit makes no charts")
+
     def test_only_the_files_of_this_run_are_checked(self):
         for argv in (("audit",), ("run", "--formats", "md")):
             with self.subTest(argv):
@@ -479,6 +509,71 @@ class PaidDataTests(unittest.TestCase):
         self.assertEqual((client.ledger["cost_usd"], client.ledger["reserved_usd"], client.ledger["calls"][1]["reported"]), (0.06, 0.0, False))
         self.assertFalse(client.ledger["errors"][0].startswith(dfs.OVERVIEW), "this call is made again, so its old error is not the reason for the new result")
 
+    def visibility(self):
+        return self.saved("audit.json")["scores"]["notes"]["visibility"]
+
+    def stopped_after_the_overview_failed(self):
+        """Ctrl+C in the second batch. The overview call of the first batch failed."""
+        def before(path):
+            if path == dfs.OVERVIEW:
+                raise ConnectionError("no route")
+            if path == "backlinks/bulk_referring_domains/live":
+                raise KeyboardInterrupt
+
+        stop, _, _, _ = self.audit(*self.OFF, before=before)
+        self.assertIsInstance(stop, KeyboardInterrupt)
+        self.assertTrue(self.saved()["dataforseo"]["ledger"]["errors"][0].startswith(dfs.OVERVIEW + ":"))
+
+    def test_a_call_that_failed_and_is_then_skipped_by_the_cap_is_explained_by_the_cap(self):
+        self.stopped_after_the_overview_failed()
+        self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out), "--dfs-budget", "0.01")[::2], (None, []))
+        self.assertIn("the budget cap skipped", self.visibility())
+        self.assertEqual(self.saved("audit.json")["dataforseo"]["ledger"]["skipped"].count(dfs.OVERVIEW), 1)
+
+    def test_a_call_that_failed_and_then_worked_or_failed_again_is_explained_by_the_last_run(self):
+        self.stopped_after_the_overview_failed()
+        paid = (self.out / cli.PAID).read_text(encoding="utf-8")
+        self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out))[0], None)
+        self.assertIsNotNone(self.saved("audit.json")["scores"]["categories"]["visibility"])
+
+        def before(path):
+            if path == dfs.OVERVIEW:
+                raise ConnectionError("no route")
+
+        self.out = self.tmp / "again"
+        self.out.mkdir()
+        (self.out / cli.PAID).write_text(paid, encoding="utf-8")
+        self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out), before=before)[0], None)
+        self.assertIn("ranking call failed", self.visibility())
+
+    def test_an_empty_overview_that_was_paid_for_is_not_blamed_on_the_cap(self):
+        """The saved answer is empty and the cap skips every other call."""
+        with mock.patch.object(DataForSEORequestTests, "answer", lambda self, path, task: None):
+            self.stopped_after_three()
+            self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out), "--dfs-budget", "0.01")[::2], (None, []))
+        self.assertGreater(self.saved("audit.json")["dataforseo"]["ledger"]["skipped_budget"], 0)
+        self.assertIn("returned no ranking overview", self.visibility())
+
+    def test_the_ledger_adds_up_after_a_kill_with_requests_in_flight(self):
+        """The file as it is on disk while the four requests of the second batch wait for their answers. A killed run leaves exactly that."""
+        everyone, waiting, seen = threading.Barrier(4, timeout=30), [], []
+
+        def before(path):
+            if len(waiting) < 4 and path not in (dfs.OVERVIEW, "backlinks/summary/live") and "ranked_keywords" not in path and "competitors_domain" not in path:
+                waiting.append(path)
+                if everyone.wait() == 0:
+                    seen.append(self.saved())
+                everyone.wait()
+
+        self.assertEqual(self.audit(*self.OFF, before=before)[0], None)
+        old, cost = seen[0]["dataforseo"]["ledger"], round(sum(dfs.ESTIMATE[path] for path in waiting), 6)
+        self.assertEqual((old["requests"], len(old["calls"]), len(seen[0]["answers"])), (8, 4, 4), "a request counts from the moment it is sent")
+        client = dfs.DataForSEO(1.0, earlier=seen[0])
+        self.assertEqual((client.ledger["requests"], client.ledger["cost_usd"]), (8, round(4 * 0.01 + cost, 6)))
+        self.assertEqual(client.ledger["calls"][4:], [{"endpoint": "sent, but no answer was saved", "requests": 4, "cost_usd": cost, "reported": False}])
+        again = dfs.DataForSEO(1.0, earlier={"answers": [], "dataforseo": {"ledger": client.ledger | {"requests": 10, "reserved_usd": 0.04}}})
+        self.assertEqual([c["requests"] for c in again.ledger["calls"][4:]], [4, 2], "killed twice")
+
     def test_a_failed_write_leaves_no_file_that_reuse_would_accept(self):
         full = OSError(28, "No space left on device")
         with mock.patch.object(cli.os, "fsync", side_effect=full), mock.patch.object(jev, "judge", side_effect=TypeError("odd answer")):
@@ -509,6 +604,115 @@ class PaidDataTests(unittest.TestCase):
                 self.assertIn(cli.PAID, str(stop))
                 self.assertEqual((sent, crawled), ([], 0))
 
+    def refused(self, record, *path, name=cli.PAID, keys="x"):
+        """--reuse-dfs with this record stops before the crawl, names the file, and leaves no output folder behind."""
+        folder, kept = self.tmp / "damaged", self.out
+        folder.mkdir(exist_ok=True)
+        (folder / name).write_text(json.dumps(record), encoding="utf-8")
+        self.out = self.tmp / "new" / "deeper"
+        with mock.patch.object(cli, "report_problem", return_value=None):  # makes a PDF each time and has its own tests
+            stop, _, sent, crawled = self.audit(*self.OFF, "--reuse-dfs", str(folder), keys=keys)
+        new, self.out = (self.tmp / "new").exists(), kept
+        self.assertIsInstance(stop, SystemExit, path)
+        self.assertIn(f"--reuse-dfs: cannot use {folder / name}: ", str(stop))
+        self.assertIn("Nothing was crawled or paid", str(stop))
+        self.assertEqual((sent, crawled, new), ([], 0, False), path)
+        return str(stop)
+
+    @staticmethod
+    def damaged(record, path, value):
+        """A copy with one field replaced, or removed when the value is `...`."""
+        record = json.loads(json.dumps(record))
+        place = record
+        for key in path[:-1]:
+            place = place[key]
+        if value is ...:
+            del place[path[-1]]
+        else:
+            place[path[-1]] = value
+        return record
+
+    def test_a_partial_file_with_a_damaged_part_stops_before_the_crawl(self):
+        self.stopped_after_three()
+        whole, ledger = self.saved(), ("dataforseo", "ledger")
+        cases = [(("dataforseo",), v) for v in (None, "x", [], {})] + [(("answers",), v) for v in (..., None, {}, "x", ["x"], [None], [[]])]
+        cases += [(ledger, v) for v in (..., None, "x", [])] + [(("site", "domain"), 5), (("run", "finished_at"), None), (("dataforseo", "location_code"), ...)]
+        for field in ("requests", "cost_usd", "reserved_usd", "failed"):
+            cases += [((*ledger, field), v) for v in (..., None, "1", True, -1, float("nan"), float("inf"), [])]
+        cases += [((*ledger, "errors"), v) for v in (..., None, "x", [1], [None])]
+        cases += [((*ledger, "calls"), v) for v in (..., None, {}, ["x"], [{}], [{"endpoint": 5, "cost_usd": 0, "reported": True}], [{"endpoint": "a", "cost_usd": 0, "requests": "2"}])]
+        for field in ("endpoint", "task", "result"):
+            cases += [(("answers", 1, field), v) for v in (..., None, 5, [])]
+        rank = next(i for i, a in enumerate(whole["answers"]) if "ranked_keywords" in a["endpoint"])
+        rows = ("answers", rank, "result", "items")  # row 0 is a paid ad, which is not read
+        cases += [(rows, v) for v in ("text", 5, ["x"])] + [((*rows, 1, "keyword_data"), "x"), ((*rows, 1, "keyword_data", "keyword"), 5), ((*rows, 1, "keyword_data", "keyword_info", "search_volume"), "900")]
+        for path, value in cases:
+            with self.subTest(path=path, value=value):
+                self.refused(self.damaged(whole, path, value), path, value)
+        self.refused(whole | {"partial": False}, "raw answers are not a finished collection")
+        self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out))[0], None, "the file as it was saved is fine")
+
+    def test_answers_for_the_title_of_the_homepage_are_checked_too(self):
+        """Without rankings the keyword comes from the homepage, which is not read yet when the file is checked."""
+        row = {"keyword": "plumber", "keyword_info": {"search_volume": "many"}}
+        answers = [{"endpoint": "dataforseo_labs/google/keyword_suggestions/live", "task": {"keyword": "Acme Plumbing", "location_code": 2840, "language_code": "en", "limit": 30, "include_seed_keyword": True}, "result": {"items": [row]}}]
+        self.stopped_after_three()
+        self.refused(self.saved() | {"answers": answers})
+
+    def test_complete_data_with_a_damaged_part_stops_before_the_crawl(self):
+        record = {"site": {"domain": "example.org"}, "run": {"finished_at": "2026-12-24T00:00:00+00:00"}, "dataforseo": json.loads(json.dumps(base.dfs_fixture()))}
+        record["dataforseo"]["competitors_all"] = [{"domain": "rival.co.uk", "shared_keywords": 2, "avg_position": 7.5, "etv": 3, "keywords": 9}]
+        record["dataforseo"]["serps"][0]["top"] = [{"position": 1, "domain": "rival.co.uk"}]
+        d = ("dataforseo",)
+        cases = [(d, v) for v in (..., None, "corrupt", [], {}, 5)] + [((*d, "available"), v) for v in (..., False)]
+        cases += [((*d, k), v) for k in ("location_code", "language_code", "ledger") for v in (..., None, [])]
+        cases += [((*d, "ledger", k), v) for k in ("requests", "cost_usd", "failed", "skipped_budget") for v in (..., None, "x", True, -1)]
+        cases += [((*d, "ledger", "errors"), "x"), ((*d, "ledger", "errors"), [5]), ((*d, "ledger", "calls"), [{}]), ((*d, "ledger", "skipped"), 5)]
+        for part in ("ranked", "opportunities", "competitors", "competitors_all", "referring_domains", "serps"):
+            name = "domain" if "domain" in record["dataforseo"][part][0] else "keyword"
+            cases += [((*d, part), v) for v in ("x", {}, ["x"], [None])] + [((*d, part, 0, name), v) for v in (..., None, 5)]
+        cases += [((*d, "overview"), "x"), ((*d, "overview", "etv"), "120"), ((*d, "overview", "pos_1"), []), ((*d, "backlinks"), []), ((*d, "backlinks", "broken_backlinks"), "2"),
+                  ((*d, "ranked", 0, "position"), "7"), ((*d, "ranked", 0, "volume"), "900"), ((*d, "ranked", 0, "url"), 5), ((*d, "opportunities", 0, "difficulty"), "10"),
+                  ((*d, "competitors", 0, "shared_keywords"), ...), ((*d, "competitors_all", 0, "avg_position"), "7"), ((*d, "referring_domains", 0, "referring_domains"), "3"),
+                  ((*d, "serps", 0, "ai_overview"), ...), ((*d, "serps", 0, "own_position"), ...), ((*d, "serps", 0, "ai_overview_domains"), None), ((*d, "serps", 0, "features"), [5]),
+                  ((*d, "serps", 0, "top"), ["x"]), ((*d, "serps", 0, "top", 0, "domain"), None), ((*d, "mentions"), []), ((*d, "mentions", "items"), "x"),
+                  ((*d, "mentions", "items", 0, "sources"), "x"), ((*d, "mentions", "items", 0, "platform"), 5), ((*d, "ranked_total"), "2")]
+        for path, value in cases:
+            with self.subTest(path=path, value=value):
+                self.refused(self.damaged(record, path, value), path, value, name="audit.json", keys=None)
+
+    def test_complete_data_that_is_fine_is_not_refused(self):
+        """What collect() returns, the parts it leaves empty, and an audit of version 0.1.1, whose ledger did not name the skipped calls."""
+        self.assertEqual(self.audit(*self.OFF)[0], None)
+        whole = self.saved("audit.json")
+        empty = dict.fromkeys(("overview", "backlinks", "mentions", "ranked", "opportunities", "competitors", "competitors_all", "referring_domains", "serps", "ranked_total"))
+        old = {k: v for k, v in whole["dataforseo"]["ledger"].items() if k != "skipped"}
+        for name, data in (("collected", whole["dataforseo"]), ("empty", whole["dataforseo"] | empty), ("0.1.1", whole["dataforseo"] | {"ledger": old}), ("fixture", base.dfs_fixture())):
+            with self.subTest(name):
+                self.out = self.tmp / name
+                self.out.mkdir()
+                (self.out / "audit.json").write_text(json.dumps(whole | {"dataforseo": data}), encoding="utf-8")
+                self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out), "--formats", "md,xlsx", command="run", keys=None)[::2], (None, []))
+
+    def test_a_refused_reuse_folder_leaves_the_output_folder_as_it_was(self):
+        missing = str(self.tmp / "missing")
+        stop, _, _, crawled = self.audit(*self.OFF, "--reuse-dfs", missing)
+        self.assertIn("Nothing was crawled or paid", str(stop))
+        self.assertEqual((crawled, self.out.exists()), (0, False))
+        self.out.mkdir()
+        self.audit(*self.OFF, "--reuse-dfs", missing)
+        self.assertEqual(self.names(), [], "a folder that was there stays")
+
+    def test_audit_can_be_called_without_main(self):
+        """A caller that builds the options itself knows nothing about what main() adds to them."""
+        self.assertEqual(self.audit(*self.OFF)[0], None)
+        options = {"url": "https://example.org", "func": cli.audit, **self.saved("audit.json")["run"]["options"]}
+        for name, change in (("reuse", {"reuse_dfs": str(self.out)}), ("disk full", {"reuse_dfs": None})):
+            args = argparse.Namespace(**options | change | {"out": str(self.tmp / name)})
+            with self.subTest(name), mock.patch.object(crawl, "crawl", lambda *a, **k: base.crawl_fixture()), mock.patch.object(dfs, "collect", return_value=base.dfs_fixture()), \
+                    mock.patch.object(cli, "write_atomic", side_effect=OSError(28, "No space left on device")), redirect_stderr(io.StringIO()):
+                self.assertEqual(sorted(p.name for p in cli.audit(args).iterdir()), ["audit.json", "digest.md"])
+
     def test_the_same_command_again_does_not_pay_over_unused_data(self):
         self.stopped_after_three()
         before = self.saved()
@@ -527,8 +731,33 @@ class PaidDataTests(unittest.TestCase):
         with mock.patch.object(jevseo.report, "build", side_effect=RuntimeError("no report")):
             stop, log, _, _ = self.audit(*self.OFF, "--formats", "md", command="run")
         self.assertIsInstance(stop, RuntimeError)
+        self.assertNotIn("--reuse-dfs", log, "that command would crawl and pay for the AI stage again")
+        lines = [line for line in log.splitlines() if " render " in line]
+        self.assertEqual(len(lines), 1, log)
+        self.assertIn(f"saved in {self.out / 'audit.json'}. To make the reports from it without a new crawl or any cost: ", lines[0])
+        command = cli.command_line(["render", str(self.out), "--formats", "md"])
+        self.assertTrue(lines[0].endswith(command), lines[0])
+        if os.name != "nt":  # the printed command, as a shell would run it, without keys and network
+            argv = shlex.split(command)
+            before = self.saved("audit.json")
+            with mock.patch("requests.Session.request", side_effect=AssertionError("offline")) as send, mock.patch.object(dfs, "secret", lambda name: None), redirect_stderr(io.StringIO()):
+                cli.main(argv[argv.index("render"):])
+            self.assertEqual((send.call_count, self.saved("audit.json")), (0, before))
+            self.assertIn("report.md", self.names())
+
+    def test_a_run_without_full_names_the_render_command_too(self):
+        import jevseo.report
+
+        err = io.StringIO()
+        with mock.patch.object(crawl, "crawl", lambda *a, **k: base.crawl_fixture()), mock.patch.object(jevseo.report, "build", side_effect=RuntimeError("no report")), \
+                redirect_stderr(err), self.assertRaises(RuntimeError):
+            cli.main(["run", "https://example.org", *self.OFF, "--formats", "md", "--out", str(self.out)])
+        self.assertEqual(err.getvalue().count(cli.command_line(["render", str(self.out), "--formats", "md"])), 1)
+
+    def test_the_line_after_a_stop_in_the_audit_itself_still_goes_on_with_the_paid_data(self):
+        with mock.patch.object(cli, "digest", side_effect=ValueError("odd row")):
+            _, log, _, _ = self.audit(*self.OFF)
         self.assertIn(f"saved in {self.out / 'audit.json'}", self.the_line(log))
-        self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out))[2], [])
 
     def test_the_command_to_go_on_replaces_an_earlier_reuse_folder(self):
         for words in (["run", "u", "--full"], ["run", "--reuse-dfs", "old", "u", "--full"], ["run", "u", "--reuse-dfs=old", "--full"], ["run", "--reuse", "old", "u", "--full"]):

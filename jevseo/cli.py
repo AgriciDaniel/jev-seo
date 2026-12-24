@@ -78,38 +78,47 @@ def save_paid(args, out: Path, domain: str, data: dict, answers: list | None = N
         log(f"WARNING the paid DataForSEO data could not be saved in {path}: {type(err).__name__}: {err.strerror or err}")
         return
     if answers is None:
-        args.kept = f"The DataForSEO data is paid for and saved in {path}. To go on without paying for it again:", path.parent
+        args.kept = f"The DataForSEO data is paid for and saved in {path}. To go on without paying for it again:", again_from(path.parent)
     else:
-        args.kept = f"The DataForSEO data that is paid for so far ({len(answers)} answers) is saved in {path}. To go on and pay only for the missing part:", path.parent
+        args.kept = f"The DataForSEO data that is paid for so far ({len(answers)} answers) is saved in {path}. To go on and pay only for the missing part:", again_from(path.parent)
 
 
 def earlier_data(args) -> dict:
-    """What --reuse-dfs points to: the saved data of a run that died, or else a finished audit. Read before the crawl."""
+    """What --reuse-dfs points to: the saved data of a run that died, or else a finished audit. Read and checked before the crawl."""
+    from jevseo.dfs import DataForSEO, check_saved
+
     folder = Path(args.reuse_dfs)
     path = folder / PAID if (folder / PAID).exists() else folder / "audit.json"
     stop = "Nothing was crawled or paid."
     try:
         prev = json.loads(path.read_text(encoding="utf-8"))
-        prev["site"]["domain"], prev["run"]["finished_at"]
-        if not prev.get("partial"):
-            return prev
-        saved, _ = prev["dataforseo"], prev["answers"]
-        market = (saved["location_code"], saved["language_code"])
-    except (OSError, ValueError, KeyError, TypeError) as err:
+        for part, field in (("site", "domain"), ("run", "finished_at")):
+            if not isinstance(prev[part][field], str):
+                raise ValueError(f"{part}.{field} is damaged")
+        check_saved(prev)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
         raise SystemExit(f"--reuse-dfs: cannot use {path}: {type(err).__name__}: {err}\n{stop}") from None
+    if not prev.get("partial"):
+        return prev
+    market = (prev["dataforseo"]["location_code"], prev["dataforseo"]["language_code"])
     if market != (args.location_code, args.language):
         raise SystemExit(f"--reuse-dfs: {path} is partial and was collected for location {market[0]}, language {market[1]}. Use --location-code {market[0]} --language {market[1]} to complete it.\n{stop}")
-    from jevseo.dfs import DataForSEO
-
     if not DataForSEO(0).available:
         raise SystemExit(f"--reuse-dfs: {path} is partial, and the missing part needs DATAFORSEO_USERNAME and DATAFORSEO_PASSWORD.\n{stop}")
     return prev
 
 
-def command_again(words: list[str], folder: Path) -> str:
-    """The command that was typed, with --reuse-dfs pointing to this folder."""
+def command_line(words: list[str]) -> str:
+    """A jevseo command as it can be pasted into a shell."""
     from jevseo.env import REPO
 
+    launcher = REPO / "bin" / "jevseo"
+    words = ([str(launcher)] if launcher.exists() and os.name != "nt" else [sys.executable, "-m", "jevseo"]) + words
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+
+
+def command_again(words: list[str], folder: Path) -> str:
+    """The command that was typed, with --reuse-dfs pointing to this folder."""
     kept, skip = [], False
     for word in words:
         name = word.split("=", 1)[0]
@@ -117,10 +126,11 @@ def command_again(words: list[str], folder: Path) -> str:
         if not skip and not is_reuse:
             kept.append(word)
         skip = is_reuse and "=" not in word
-    words = kept + ["--reuse-dfs", str(folder)]
-    launcher = REPO / "bin" / "jevseo"
-    words = ([str(launcher)] if launcher.exists() and os.name != "nt" else [sys.executable, "-m", "jevseo"]) + words
-    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+    return command_line(kept + ["--reuse-dfs", str(folder)])
+
+
+def again_from(folder: Path):
+    return lambda words: command_again(words, folder)
 
 
 def audit(args) -> Path:
@@ -129,11 +139,11 @@ def audit(args) -> Path:
     problem = report_problem(FORMATS) if args.func is audit else None  # run has checked its own formats and stops
     if problem:
         log(f"WARNING {problem} The audit goes on, because its data is kept and can be rendered later without a new crawl or cost.")
+    earlier = earlier_data(args) if args.full and args.reuse_dfs is not None else None  # before output_problem, which creates the folder
     out = Path(args.out) if args.out else default_out(args.url)
     problem = output_problem(out, [] if args.func is audit else args.formats.split(","), args.full)
     if problem:
         raise SystemExit(f"{problem}\nNothing was crawled or paid.")
-    earlier = earlier_data(args) if args.full and args.reuse_dfs is not None else None
     if args.full and (out / PAID).exists() and not (earlier and (Path(args.reuse_dfs) / PAID).resolve() == (out / PAID).resolve()):
         raise SystemExit(f"{out / PAID} holds paid DataForSEO data that no finished audit has used yet. Add --reuse-dfs {shlex.quote(str(out))} to use it, or move the file away to pay for new data.\nNothing was crawled or paid.")
     started = datetime.now(timezone.utc)
@@ -157,7 +167,7 @@ def audit(args) -> Path:
     dfs = None
     stage(3, f"location {args.location_code}, language {args.language}, budget ${args.dfs_budget:.2f}" if args.full else "skipped (add --full for rankings, keywords and backlinks)")
     t = time.monotonic()
-    if earlier and (earlier["site"]["domain"] != site["domain"] or not earlier.get("dataforseo")):
+    if earlier and earlier["site"]["domain"] != site["domain"]:  # known only now, because the homepage may redirect to another domain
         raise SystemExit(f"--reuse-dfs: {args.reuse_dfs} holds no DataForSEO data for {site['domain']}")
     if earlier and not earlier.get("partial"):
         dfs = earlier["dataforseo"] | {"reused_from": earlier["run"]["finished_at"]}
@@ -214,9 +224,13 @@ def audit(args) -> Path:
         "actions": acts,
     }
     (out / "audit.json").write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
+    done = out.absolute() / "audit.json"
+    if args.func is run:  # only the reports are missing, and they need nothing but this file
+        words = ["render", str(done.parent), "--formats", args.formats]
+        args.kept = f"The audit is finished and saved in {done}. To make the reports from it without a new crawl or any cost:", lambda _: command_line(words)
+    elif getattr(args, "kept", None):  # a caller other than main() may not have set it
+        args.kept = f"The audit with the paid DataForSEO data is saved in {done}. To run again without paying for that data:", again_from(done.parent)
     if dfs and dfs.get("available"):  # audit.json is the complete record now, a second copy could only become outdated
-        if args.kept:
-            args.kept = f"The audit with the paid DataForSEO data is saved in {out.absolute() / 'audit.json'}. To run again without paying for that data:", out.absolute()
         (out / PAID).unlink(missing_ok=True)
     (out / "digest.md").write_text(digest(data), encoding="utf-8")
     log(f"audit written: {out / 'audit.json'}")
@@ -386,7 +400,7 @@ FORMATS = ["pdf", "xlsx", "md"]
 def output_problem(out: Path, formats: list[str], full: bool = False) -> str | None:
     """Why the results cannot be written to this folder. Asked before the crawl and before anything is paid.
     Creates the folder. Files of an earlier run are opened for writing and stay as they are, and the trial file has no name or is removed at once."""
-    names = ["audit.json", "digest.md"] + ([PAID] if full else [])
+    names = ["audit.json", "digest.md"] + ([PAID, PAID + ".tmp"] if full else [])
     if formats:
         names += [f"report.{f}" for f in formats] + (["report.html"] if "pdf" in formats else [])
     path = out
@@ -396,6 +410,7 @@ def output_problem(out: Path, formats: list[str], full: bool = False) -> str | N
         charts = out / "charts"
         if formats and (charts.exists() or charts.is_symlink()):
             folders.append(charts)
+            names += [f"charts/{old.name}" for old in charts.glob("*.png")]
         for path in [out / name for name in names]:
             real = path.resolve()  # a link may lead to another folder
             if real.is_dir():
@@ -581,11 +596,11 @@ def main(argv=None) -> None:
     args = ap.parse_args(argv)
     if args.func is not doctor:
         require_packages()
-    args.kept = None  # set as soon as paid data is saved
+    args.kept = None  # set as soon as something is saved that a new run would pay for or crawl again
     try:
         args.func(args)
     except BaseException:  # Ctrl+C too; the error itself goes on unchanged
         if args.kept:
-            what, folder = args.kept
-            log(f"{what} {command_again(sys.argv[1:] if argv is None else argv, folder)}")
+            what, command = args.kept
+            log(f"{what} {command(sys.argv[1:] if argv is None else argv)}")
         raise

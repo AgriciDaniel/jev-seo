@@ -276,7 +276,10 @@ def no_overview_reason(ledger: dict) -> str:
     The ranked keywords are another call and may be there."""
     if any(e.startswith(OVERVIEW + ":") for e in ledger.get("errors") or []):
         return "the DataForSEO ranking call failed; the error is in the ledger in audit.json"
-    if ledger.get("skipped_budget") and not any(c["endpoint"] == OVERVIEW for c in ledger.get("calls") or []):
+    skipped = ledger.get("skipped")
+    if skipped is None:  # an audit from before the ledger named the skipped calls
+        skipped = [OVERVIEW] if ledger.get("skipped_budget") and not any(c["endpoint"] == OVERVIEW for c in ledger.get("calls") or []) else []
+    if OVERVIEW in skipped:
         return "the budget cap skipped the DataForSEO ranking call; raise --dfs-budget"
     return "DataForSEO returned no ranking overview for this site in this market"
 

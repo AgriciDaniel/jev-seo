@@ -115,7 +115,8 @@ market to the United States (`--location-code 2840 --language en`) unless
 the user names another. To iterate without paying again, reuse collected
 data: `--full --reuse-dfs <earlier-audit-dir>`. When a full run stops
 early, it prints one line with the command that goes on from the saved data
-(`dataforseo.json`); use that command instead of starting again. If the line
+(`dataforseo.json`); use that command instead of starting again. When only
+the reports of `run` fail, it is a free `render` command. If the line
 says "pay only for the missing part", tell the user first. Volumes, difficulty and
 ETV are DataForSEO estimates; say so.
 
