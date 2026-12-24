@@ -8,6 +8,7 @@ not `rank_absolute`, which also counts SERP features.
 """
 from __future__ import annotations
 
+import math
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -49,6 +50,11 @@ def bare(domain: str | None) -> str:
     return d[4:] if d.startswith("www.") else d
 
 
+def amount(cost) -> float | None:
+    """A cost as DataForSEO reported it, zero included. None for a null and for anything that cannot be added up."""
+    return float(cost) if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0 else None
+
+
 class DataForSEO:
     def __init__(self, budget_usd: float, log=print):
         self.auth = (secret("DATAFORSEO_USERNAME"), secret("DATAFORSEO_PASSWORD"))
@@ -72,8 +78,10 @@ class DataForSEO:
         try:
             r = requests.post(BASE + path, auth=self.auth, json=[task], timeout=120)
             data = r.json()
-            cost = data.get("cost")
+            cost = amount(data.get("cost"))
             t = (data.get("tasks") or [None])[0]
+            if cost is None and t:  # no total: the request holds one task, so the cost of the task is the same number
+                cost = amount(t.get("cost"))
             # An error may concern the task or the whole request; the second comes with HTTP 200 and without a task.
             bad = next((x for x in (t, data) if x and (x.get("status_code") or 0) >= 40000), None)
             if r.status_code != 200 or bad or not t:
@@ -89,10 +97,10 @@ class DataForSEO:
             with self.lock:
                 self.ledger["reserved_usd"] -= est
                 self.ledger["requests"] += 1
-                # Unknown cost is charged at the estimate so the ledger never understates spend.
-                charged = float(cost) if isinstance(cost, (int, float)) else est
+                # A cost that nobody reported is charged at the estimate so the ledger never understates spend.
+                charged = est if cost is None else cost
                 self.ledger["cost_usd"] = round(self.ledger["cost_usd"] + charged, 6)
-                self.ledger["calls"].append({"endpoint": path, "cost_usd": charged, "reported": isinstance(cost, (int, float))})
+                self.ledger["calls"].append({"endpoint": path, "cost_usd": charged, "reported": cost is not None})
 
 
 STOP = {"for", "of", "in", "the", "a", "an", "to", "and", "on", "with", "best", "top"}

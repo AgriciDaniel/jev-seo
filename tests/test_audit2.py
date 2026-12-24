@@ -929,6 +929,23 @@ class DataForSEORequestTests(unittest.TestCase):
         self.assertEqual([task["target1"] for path, task in sent if "domain_intersection" in path], ["rival.example"])
         self.assertEqual([c["domain"] for c in out["competitors_all"]], ["rival.example"])
 
+    def test_the_ledger_takes_the_cost_of_the_task_when_the_total_is_missing(self):
+        """The estimate is only for an answer that reports no cost at all."""
+        estimate, missing = dfs.ESTIMATE[dfs.OVERVIEW], object()
+        cases = [(None, 0.0, 0.0, True), (missing, 0, 0.0, True), (None, 0.015, 0.015, True), (0.02, 0.01, 0.02, True), (0, 0.01, 0.0, True),
+                 (None, None, estimate, False), (missing, missing, estimate, False), (float("nan"), None, estimate, False), (None, float("nan"), estimate, False), (-1, None, estimate, False)]
+        for status in (20000, 50000):
+            for total, own, cost, reported in cases:
+                task = {"status_code": status, "result": None} | ({} if own is missing else {"cost": own})
+                body = {"status_code": status, "tasks": [task]} | ({} if total is missing else {"cost": total})
+                with self.subTest(status=status, total=total, task=own), mock.patch.object(dfs, "secret", lambda name: "x"), \
+                        mock.patch.object(dfs.requests, "post", lambda url, **kw: mock.Mock(status_code=200, json=lambda: body)):
+                    client = dfs.DataForSEO(estimate)
+                    client.post(dfs.OVERVIEW, {})
+                    self.assertEqual((client.ledger["cost_usd"], client.ledger["calls"][0]["reported"], client.ledger["failed"]), (cost, reported, int(status != 20000)))
+                    client.post(dfs.OVERVIEW, {})
+                    self.assertEqual(client.ledger["skipped_budget"], 0 if cost == 0 else 1)
+
     def list_price(self, path, task):
         if path.startswith("dataforseo_labs/"):
             return 0.012 + 0.00012 * task.get("limit", 1)
