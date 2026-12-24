@@ -10,7 +10,7 @@ from statistics import mean
 from urllib.parse import urlparse
 
 from jevseo.checks import CATEGORIES, SEVERITY_WEIGHT, SRC, html_pages, unread_pages, unread_reason
-from jevseo.dfs import OVERVIEW
+from jevseo.dfs import OVERVIEW, measured
 
 DEDUCT = {"critical": 25, "high": 12, "medium": 6, "low": 2, "info": 0}
 CATEGORY_WEIGHT = {"crawl": 20, "onpage": 15, "content": 20, "links": 10, "structured": 8, "ai": 12, "performance": 10, "security": 5, "visibility": 15}
@@ -322,7 +322,7 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
         notes["performance"] = "50% Lighthouse mobile performance, 50% crawl observations"
     else:
         notes["performance"] = "Crawl observations only: PageSpeed Insights unavailable"
-    if dfs and dfs.get("available") and dfs.get("overview") is not None:
+    if dfs and dfs.get("available") and measured(dfs.get("overview")):
         notes["visibility"] = "DataForSEO rankings, keywords and backlinks, filtered by Jev relevance"
     else:
         cats["visibility"] = None

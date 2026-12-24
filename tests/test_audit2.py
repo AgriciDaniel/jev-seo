@@ -701,7 +701,11 @@ class DataForSEORequestTests(unittest.TestCase):
             return {"items": [{"keyword_data": self.row(f"{kind} gap {task['target1']}"), "first_domain_serp_element": self.element(kind, 3)} for kind in ("paid", "organic")]}
         if "llm_mentions" in path:
             return {"total_count": 2, "items": [{"platform": p, "model_name": m, "question": "q", "sources": []} for p, m in (("google", "google_ai_overview"), ("chat_gpt", "gpt"))]}
-        return {"items": []}
+        if path.startswith("serp/"):
+            return {"items": [self.element("organic", 1) | {"domain": "example.org", "title": "t"}, {"type": "ai_overview", "references": [{"domain": "a.example"}], "items": [{"references": [{"domain": "b.example"}]}]}]}
+        if "bulk_referring_domains" in path:
+            return {"items": [{"target": target, "referring_domains": 5} for target in task["targets"]]}
+        return {"items": [self.row(f"idea from {path}") | {"keyword_properties": {"keyword_difficulty": 9}, "search_intent_info": {"main_intent": "commercial"}}] if "keyword_" in path else []}
 
     def collect(self, loc=2840, lang="en"):
         sent = []
@@ -722,6 +726,64 @@ class DataForSEORequestTests(unittest.TestCase):
             self.assertTrue(tasks, part)
             for task in tasks:
                 self.assertEqual(task.get("item_types"), ["organic"], part)
+
+    def test_a_null_anywhere_in_a_paid_answer_does_not_end_the_audit(self):
+        """Each object and list of each answer is replaced by null in turn."""
+
+        def places(value, way=()):
+            for k, v in value.items() if isinstance(value, dict) else enumerate(value):
+                if isinstance(v, (dict, list)):
+                    yield way + (k,)
+                    yield from places(v, way + (k,))
+
+        paths = {path: task for path, task in self.collect()[1]}
+        cases = [(path, way) for path, task in paths.items() for way in places(self.answer(path, task))]
+        self.assertGreater(len(cases), 40)
+        whole, site = self.answer, base.crawl_fixture()
+        for broken, way in cases:
+            def answer(path, task):
+                body = whole(path, task)
+                if path == broken:
+                    part = body
+                    for k in way[:-1]:
+                        part = part[k]
+                    part[way[-1]] = None
+                return body
+
+            with self.subTest(path=broken, null=way), mock.patch.object(self, "answer", answer):
+                score.dfs_findings(site, NO_JEV, self.collect()[0])
+
+    def overview(self, metrics):
+        """The overview after collect(), and the visibility score that is made from it."""
+        whole = self.answer
+        with mock.patch.object(self, "answer", lambda path, task: {"items": [{"metrics": metrics}]} if path == dfs.OVERVIEW else whole(path, task)):
+            out = self.collect()[0]
+        site = base.crawl_fixture()
+        return out["overview"], score.score(site, [], NO_JEV, None, out)
+
+    def test_an_overview_without_any_number_is_not_a_score(self):
+        for metrics in (None, {}, {"organic": None}, {"organic": {}}, {"organic": {"count": None, "etv": None}}):
+            with self.subTest(metrics):
+                overview, s = self.overview(metrics)
+                self.assertIsNone(overview)
+                self.assertIsNone(s["categories"]["visibility"])
+                self.assertTrue(s["notes"]["visibility"].startswith("Not assessed"))
+
+    def test_zero_rankings_are_a_measurement(self):
+        overview, s = self.overview({"organic": {"count": 0, "etv": 0}})
+        self.assertEqual((overview["count"], overview["etv"]), (0, 0))
+        self.assertIsNotNone(s["categories"]["visibility"])
+
+    def test_a_saved_overview_without_numbers_loses_its_score_when_rescored(self):
+        site = base.crawl_fixture()
+        s = score.score(site, [], NO_JEV, None, base.dfs_fixture() | {"overview": {"count": None, "etv": None, "pos_1": None}})
+        self.assertIsNone(s["categories"]["visibility"])
+
+    def test_the_digest_does_not_turn_missing_positions_into_zero(self):
+        data = audit_data(base.crawl_fixture()) | {"dataforseo": base.dfs_fixture()}
+        for overview, expected in (({"count": 3, "etv": 1}, "21-100: n/a"), ({"count": 3, "etv": 1, "pos_21_30": 0}, "21-100: 0"), ({"count": 3, "etv": 1, "pos_21_30": 2, "pos_91_100": 1}, "21-100: 3")):
+            data["dataforseo"]["overview"] = overview
+            self.assertIn(expected, cli.digest(data))
 
     def test_mentions_cover_both_platforms_in_the_audited_market(self):
         out, sent = self.collect(2826, "en")

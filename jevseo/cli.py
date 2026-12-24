@@ -237,7 +237,8 @@ def digest(d: dict) -> str:
         rel = lambda kw: f"{kj[kw]['relevance']['value']:.2f}" if kj.get(kw) else "n/a"  # noqa: E731
         lines.append(f"\n## DataForSEO (location {x['location_code']}, language {x['language_code']}; DataForSEO estimates, not measured traffic)")
         na = lambda v: "n/a" if v is None else v  # noqa: E731
-        lines.append(f"Ranking keywords: {na(ov.get('count'))}; estimated monthly organic traffic (ETV): {round(ov['etv']) if ov.get('etv') is not None else 'n/a'}; positions: 1: {na(ov.get('pos_1'))}, 2-3: {na(ov.get('pos_2_3'))}, 4-10: {na(ov.get('pos_4_10'))}, 11-20: {na(ov.get('pos_11_20'))}, 21-100: {'n/a' if not ov else sum((ov.get(k) or 0) for k in ('pos_21_30','pos_31_40','pos_41_50','pos_51_60','pos_61_70','pos_71_80','pos_81_90','pos_91_100'))}")
+        low = [ov[k] for k in ("pos_21_30", "pos_31_40", "pos_41_50", "pos_51_60", "pos_61_70", "pos_71_80", "pos_81_90", "pos_91_100") if ov.get(k) is not None]
+        lines.append(f"Ranking keywords: {na(ov.get('count'))}; estimated monthly organic traffic (ETV): {round(ov['etv']) if ov.get('etv') is not None else 'n/a'}; positions: 1: {na(ov.get('pos_1'))}, 2-3: {na(ov.get('pos_2_3'))}, 4-10: {na(ov.get('pos_4_10'))}, 11-20: {na(ov.get('pos_11_20'))}, 21-100: {sum(low) if low else 'n/a'}")
         for k in (x.get("ranked") or [])[:15]:
             lines.append(f"- ranks: {k['keyword']} | position {na(k.get('position'))} | {na(k.get('volume'))}/mo | {urlparse(k.get('url') or '').path or '/'} | Jev relevance {rel(k['keyword'])}")
         bl = x.get("backlinks") or {}

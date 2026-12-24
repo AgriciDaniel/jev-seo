@@ -39,6 +39,11 @@ PLATFORMS = {
 SERP_FEATURES = ["ai_overview", "featured_snippet", "people_also_ask", "local_pack", "video", "images", "shopping", "top_stories", "knowledge_graph", "discussions_and_forums"]
 
 
+def measured(overview: dict | None) -> bool:
+    """Whether the ranking overview holds at least one number. Zero is one, a missing value is not."""
+    return any(v is not None for v in (overview or {}).values())
+
+
 def bare(domain: str | None) -> str:
     d = (domain or "").lower()
     return d[4:] if d.startswith("www.") else d
@@ -97,8 +102,13 @@ def norm_kw(k: str) -> str:
     return " ".join(sorted(stems)) or " ".join(words)
 
 
+def items(result: dict | None) -> list[dict]:
+    """The rows of an answer. A null instead of a list or a row counts as no row."""
+    return [i for i in (result or {}).get("items") or [] if i]
+
+
 def keyword_row(item: dict) -> dict:
-    kd = item.get("keyword_data", item)
+    kd = item.get("keyword_data", item) or {}
     info = kd.get("keyword_info") or {}
     return {
         "keyword": kd.get("keyword"),
@@ -126,20 +136,23 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
         f_back = pool.submit(dfs.post, "backlinks/summary/live", {"target": domain, "include_subdomains": True})
         over, rank, comp, back = f_over.result(), f_rank.result(), f_comp.result(), f_back.result()
 
-    organic = ((over or {}).get("items") or [{}])[0].get("metrics", {}).get("organic") if over else None
-    out["overview"] = None if organic is None else {k: organic.get(k) for k in ("count", "etv", "estimated_paid_traffic_cost", "pos_1", "pos_2_3", "pos_4_10", "pos_11_20", "pos_21_30", "pos_31_40", "pos_41_50", "pos_51_60", "pos_61_70", "pos_71_80", "pos_81_90", "pos_91_100", "is_new", "is_up", "is_down", "is_lost")}
+    organic = ((items(over) or [{}])[0].get("metrics") or {}).get("organic") or {}
+    overview = {k: organic.get(k) for k in ("count", "etv", "estimated_paid_traffic_cost", "pos_1", "pos_2_3", "pos_4_10", "pos_11_20", "pos_21_30", "pos_31_40", "pos_41_50", "pos_51_60", "pos_61_70", "pos_71_80", "pos_81_90", "pos_91_100", "is_new", "is_up", "is_down", "is_lost")}
+    out["overview"] = overview if measured(overview) else None
     ranked = []
-    for it in (rank or {}).get("items") or []:
+    for it in items(rank):
         se = (it.get("ranked_serp_element") or {}).get("serp_item") or {}
         if se.get("type", "organic") != "organic":
             continue
-        ranked.append(keyword_row(it) | {"position": se.get("rank_group"), "url": se.get("url"), "etv": se.get("etv")})
+        row = keyword_row(it) | {"position": se.get("rank_group"), "url": se.get("url"), "etv": se.get("etv")}
+        if row["keyword"]:
+            ranked.append(row)
     out["ranked"] = ranked
     out["ranked_total"] = (rank or {}).get("total_count")
     comps = [
         {"domain": bare(i.get("domain")), "shared_keywords": i.get("intersections"), "avg_position": i.get("avg_position"),
          "etv": ((i.get("full_domain_metrics") or {}).get("organic") or {}).get("etv"), "keywords": ((i.get("full_domain_metrics") or {}).get("organic") or {}).get("count")}
-        for i in (comp or {}).get("items") or []
+        for i in items(comp)
     ]
     out["competitors_all"] = [c for c in comps if c["domain"] != bare(domain)]
     out["competitors"] = [c for c in out["competitors_all"] if c["domain"] not in PLATFORMS][:8]
@@ -166,16 +179,16 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
                                                                               "order_by": ["keyword_data.keyword_info.search_volume,desc"], "filters": ["first_domain_serp_element.rank_group", "<=", 20]})
     with ThreadPoolExecutor(max_workers=4) as pool:
         res = dict(zip(jobs, pool.map(lambda j: dfs.post(*j), jobs.values())))
-    out["referring_domains"] = [{"domain": bare(i.get("target")), "referring_domains": i.get("referring_domains"), "referring_main_domains": i.get("referring_main_domains")} for i in (res.get("bulk") or {}).get("items") or []]
+    out["referring_domains"] = [{"domain": bare(i.get("target")), "referring_domains": i.get("referring_domains"), "referring_main_domains": i.get("referring_main_domains")} for i in items(res.get("bulk"))]
     ideas, seen = [], {norm_kw(k["keyword"]) for k in ranked}
     for key in [k for k in res if k.startswith("sugg")] + ["ideas"]:
-        for it in (res.get(key) or {}).get("items") or []:
+        for it in items(res.get(key)):
             row = keyword_row(it) | {"source": "suggestion" if key.startswith("sugg") else "idea"}
             if row["keyword"] and norm_kw(row["keyword"]) not in seen:
                 seen.add(norm_kw(row["keyword"]))
                 ideas.append(row)
     for i, r in enumerate(rivals[:2]):
-        for it in (res.get(f"gap{i}") or {}).get("items") or []:
+        for it in items(res.get(f"gap{i}")):
             element = it.get("first_domain_serp_element") or {}
             if element.get("type", "organic") != "organic":
                 continue
@@ -199,15 +212,15 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     for kw, r in zip(targets, serp_res):
         if r is None:
             continue
-        items = r.get("items") or []
-        organic_items = [i for i in items if i.get("type") == "organic"]
-        ov = next((i for i in items if i.get("type") == "ai_overview"), None)
-        refs = (ov.get("references") or []) + [x for sub in (ov.get("items") or []) for x in (sub.get("references") or [])] if ov else []
-        ref_domains = sorted({bare(x.get("domain")) for x in refs if x.get("domain")})
+        found = items(r)
+        organic_items = [i for i in found if i.get("type") == "organic"]
+        ov = next((i for i in found if i.get("type") == "ai_overview"), None)
+        refs = [x for part in [ov or {}] + items(ov) for x in part.get("references") or []]
+        ref_domains = sorted({bare(x.get("domain")) for x in refs if x and x.get("domain")})
         own = next((i for i in organic_items if bare(i.get("domain")) == bare(domain)), None)
         serps.append({
             "keyword": kw,
-            "features": [f for f in SERP_FEATURES if any(i.get("type") == f for i in items)],
+            "features": [f for f in SERP_FEATURES if any(i.get("type") == f for i in found)],
             "top": [{"position": i.get("rank_group"), "domain": bare(i.get("domain")), "url": i.get("url"), "title": i.get("title")} for i in organic_items[:10]],
             "own_position": own.get("rank_group") if own else None,
             "ai_overview": bool(ov),
@@ -218,7 +231,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     out["mentions"] = None if ment is None else {
         "total": ment.get("total_count"),
         "items": [{"platform": i.get("platform"), "model": i.get("model_name"), "question": i.get("question"), "ai_search_volume": i.get("ai_search_volume"),
-                   "sources": sorted({bare(s.get("domain")) for s in (i.get("sources") or []) if s.get("domain")})[:8]} for i in (ment.get("items") or [])],
+                   "sources": sorted({bare(s.get("domain")) for s in (i.get("sources") or []) if s and s.get("domain")})[:8]} for i in items(ment)],
     }
     log(f"DataForSEO: {dfs.ledger['requests']} requests, ${dfs.ledger['cost_usd']:.4f}, {dfs.ledger['failed']} failed, {dfs.ledger['skipped_budget']} skipped by budget")
     return out
