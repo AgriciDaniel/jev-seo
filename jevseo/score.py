@@ -5,10 +5,12 @@ prediction. The formulas are printed in the report's method section.
 """
 from __future__ import annotations
 
+import re
 from statistics import mean
 from urllib.parse import urlparse
 
-from jevseo.checks import CATEGORIES, SEVERITY_WEIGHT, SRC, html_pages
+from jevseo.checks import CATEGORIES, SEVERITY_WEIGHT, SRC, html_pages, unread_pages, unread_reason
+from jevseo.dfs import OVERVIEW, measured
 
 DEDUCT = {"critical": 25, "high": 12, "medium": 6, "low": 2, "info": 0}
 CATEGORY_WEIGHT = {"crawl": 20, "onpage": 15, "content": 20, "links": 10, "structured": 8, "ai": 12, "performance": 10, "security": 5, "visibility": 15}
@@ -57,6 +59,25 @@ def reach(f: dict, n_pages: int) -> float:
     return 1.0 if f["id"] in SITE_LEVEL else min(1.0, f["count"] / max(n_pages, 1))
 
 
+# schema.org LocalBusiness and every type below it, read from schema.org on 2026-12-23 (see references/facts.md).
+LOCAL_BUSINESS_TYPES = set("""
+AccountingService AdultEntertainment AmusementPark AnimalShelter ArchiveOrganization ArtGallery Attorney Audiology AutoBodyShop AutoDealer
+AutoPartsStore AutoRental AutoRepair AutoWash AutomatedTeller AutomotiveBusiness Bakery BankOrCreditUnion BarOrPub BeautySalon BedAndBreakfast
+BikeStore BookStore BowlingAlley Brewery CafeOrCoffeeShop Campground Casino ChildCare ClothingStore ComedyClub CommunityHealth ComputerStore
+ConvenienceStore CovidTestingFacility DaySpa Dentist DepartmentStore Dermatology DietNutrition Distillery DryCleaningOrLaundry Electrician
+ElectronicsStore Emergency EmergencyService EmploymentAgency EntertainmentBusiness ExerciseGym FastFoodRestaurant FinancialService FireStation Florist
+FoodEstablishment FurnitureStore GardenStore GasStation GeneralContractor Geriatric GolfCourse GovernmentOffice GroceryStore Gynecologic HVACBusiness
+HairSalon HardwareStore HealthAndBeautyBusiness HealthClub HobbyShop HomeAndConstructionBusiness HomeGoodsStore Hospital Hostel Hotel HousePainter
+IceCreamShop IndividualPhysician InsuranceAgency InternetCafe JewelryStore LegalService Library LiquorStore LocalBusiness Locksmith LodgingBusiness
+MedicalBusiness MedicalClinic MensClothingStore Midwifery MobilePhoneStore Motel MotorcycleDealer MotorcycleRepair MovieRentalStore MovieTheater
+MovingCompany MusicStore NailSalon NightClub Notary Nursing Obstetric OfficeEquipmentStore Oncologic Ophthalmology Optician Optometric Otolaryngologic
+OutletStore PawnShop Pediatric PetStore Pharmacy Physician PhysiciansOffice Physiotherapy PlasticSurgery Plumber Podiatric PoliceStation PostOffice
+PrimaryCare ProfessionalService Psychiatric PublicHealth PublicSwimmingPool RadioStation RealEstateAgent RecyclingCenter Resort Restaurant
+RoofingContractor SelfStorage ShoeStore ShoppingCenter SkiResort SportingGoodsStore SportsActivityLocation SportsClub StadiumOrArena Store
+TattooParlor TelevisionStation TennisComplex TireShop TouristInformationCenter ToyStore TravelAgency VacationRental WholesaleStore Winery
+""".lower().split())
+
+
 def jev_finding(rule_id: str, urls: list[str], evidence: str, review: int, detail: dict | None = None, severity: str | None = None) -> dict:
     cat, sev, title, fix, src, effort = JEV_RULES[rule_id]
     sev = severity or sev
@@ -79,9 +100,9 @@ def jev_findings(crawl: dict, judged: dict) -> list[dict]:
             out.append(jev_finding("jev_entity_clarity", [home], f"Jev P(homepage states who, what and where) {ec['value']:.2f}", int(ec["band"] == "review"),
                                    severity=None if ec["band"] == "no" else "low"))
         local = site["serves_local_area"]
-        home_types = " ".join(next((p.get("schema_types", []) for p in crawl["pages"] if p.get("url") == home), [])).lower()
-        if local["value"] >= 0.5 and "localbusiness" not in home_types and not any(t in home_types for t in ("restaurant", "store", "dentist", "attorney", "plumber", "medical")):
-            out.append(jev_finding("jev_local_schema", [home], f"Serves a local area P(yes) {local['value']:.2f}; homepage schema: {home_types or 'none'}", int(local["band"] == "review")))
+        home_types = next((p.get("schema_types", []) for p in crawl["pages"] if p.get("url") == home), [])
+        if local["value"] >= 0.5 and not any(re.split(r"[/:#]", t.lower())[-1] in LOCAL_BUSINESS_TYPES for t in home_types):
+            out.append(jev_finding("jev_local_schema", [home], f"Serves a local area P(yes) {local['value']:.2f}; homepage schema: {' '.join(home_types).lower() or 'none'}", int(local["band"] == "review")))
 
     def collect(key, test, only=None):
         urls, review, ev = [], 0, []
@@ -245,9 +266,33 @@ def weighted_mean(pairs: list[tuple[float, float]]) -> float | None:
     return sum(v * x for v, x in pairs) / w if w else None
 
 
+def no_dataforseo_reason(dfs: dict | None) -> str:
+    """Why no DataForSEO call was made: --full was not used, or its keys are missing."""
+    return "DATAFORSEO_USERNAME or DATAFORSEO_PASSWORD was not found" if dfs else "run with --full for DataForSEO"
+
+
+def no_overview_reason(ledger: dict) -> str:
+    """Why a --full audit has no ranking overview: the call failed, the budget cap skipped it, or it came back empty.
+    The ranked keywords are another call and may be there."""
+    if any(e.startswith(OVERVIEW + ":") for e in ledger.get("errors") or []):
+        return "the DataForSEO ranking call failed; the error is in the ledger in audit.json"
+    skipped = ledger.get("skipped")
+    if skipped is None:  # an audit from before the ledger named the skipped calls
+        skipped = [OVERVIEW] if ledger.get("skipped_budget") and not any(c["endpoint"] == OVERVIEW for c in ledger.get("calls") or []) else []
+    if OVERVIEW in skipped:
+        return "the budget cap skipped the DataForSEO ranking call; raise --dfs-budget"
+    return "DataForSEO returned no ranking overview for this site in this market"
+
+
 def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, dfs: dict | None = None) -> dict:
     pages = html_pages(crawl)
     n = len(pages)
+    unread = unread_reason(crawl)
+    if unread:
+        # Rules that never saw a page have nothing to deduct, which would read as a top score.
+        return {"overall": None, "grade": "n/a", "unread": unread, "partial": [unread], "caps": [], "categories": dict.fromkeys(CATEGORIES), "category_names": CATEGORIES,
+                "weights": CATEGORY_WEIGHT, "notes": dict.fromkeys(CATEGORIES, f"Not assessed: {unread}"),
+                "completeness": {"categories_scored": 0, "categories_total": len(CATEGORIES), "jev": False, "jev_pages_not_judged": 0, "pagespeed": False, "dataforseo": bool(dfs and dfs.get("available"))}}
     jp = judged.get("pages") or {}
     cats = {}
     notes = {}
@@ -286,11 +331,12 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
         notes["performance"] = "50% Lighthouse mobile performance, 50% crawl observations"
     else:
         notes["performance"] = "Crawl observations only: PageSpeed Insights unavailable"
-    if dfs and dfs.get("available") and dfs.get("overview") is not None:
+    if dfs and dfs.get("available") and measured(dfs.get("overview")):
         notes["visibility"] = "DataForSEO rankings, keywords and backlinks, filtered by Jev relevance"
     else:
         cats["visibility"] = None
-        notes["visibility"] = "Not assessed: run with --full (DataForSEO)"
+        # "available" only says that the keys are set, so the reason comes from the ledger of calls.
+        notes["visibility"] = "Not assessed: " + (no_overview_reason(dfs.get("ledger") or {}) if dfs and dfs.get("available") else no_dataforseo_reason(dfs))
     jev_hit = {f["category"] for f in findings if f.get("origin") == "jev"}
     dfs_hit = {f["category"] for f in findings if f.get("origin") == "dataforseo"}
     for cat in cats:
@@ -313,10 +359,15 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
     # A score built without Jev or PageSpeed leaves whole areas unassessed; say so wherever it appears.
     partial = [reason for missing, reason in ((not any(jp.values()), "Jev judgments unavailable, so content quality was not assessed"),
                                               (not runs, "PageSpeed Insights unavailable, so performance used crawl timings only")) if missing]
+    reasons, incomplete = unread_pages(crawl)
+    partial = reasons + partial
+    shells = sum(1 for p in pages if p.get("unrendered"))
+    if shells:
+        partial.insert(0, f"{shells} of {n} pages need JavaScript and were read only as raw HTML")
     return {
         "partial": partial,
         "overall": overall,
-        "grade": "A" if overall >= 90 else "B" if overall >= 75 else "C" if overall >= 60 else "D" if overall >= 40 else "F",
+        "grade": "incomplete" if incomplete else "A" if overall >= 90 else "B" if overall >= 75 else "C" if overall >= 60 else "D" if overall >= 40 else "F",
         "categories": {c: (round(v) if v is not None else None) for c, v in cats.items()},
         "category_names": CATEGORIES,
         "weights": CATEGORY_WEIGHT,
@@ -324,6 +375,11 @@ def score(crawl: dict, findings: list[dict], judged: dict, perf: dict | None, df
         "caps": caps,
         "completeness": {"categories_scored": len(available), "categories_total": len(cats), "jev": any(jp.values()), "jev_pages_not_judged": sum(1 for a in jp.values() if a is None), "pagespeed": bool(runs), "dataforseo": bool(dfs and dfs.get("available"))},
     }
+
+
+def grade_text(s: dict) -> str:
+    """The grade as it is written beside the score: a letter from a partial audit never stands alone."""
+    return s["grade"] + (", partial" if s.get("partial") and s["grade"] != "incomplete" else "")
 
 
 def actions(findings: list[dict], judged: dict, n_pages: int) -> list[dict]:

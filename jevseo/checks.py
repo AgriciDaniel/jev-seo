@@ -10,11 +10,12 @@ import re
 from collections import defaultdict
 from urllib.parse import urlparse
 
-from jevseo.parse import normalize_url
+from jevseo.parse import host_key, normalize_url
 
 G = "https://developers.google.com/search/docs/"
 SRC = {
     "robots": G + "crawling-indexing/robots/intro",
+    "robots_spec": "https://developers.google.com/crawling/docs/robots-txt/robots-txt-spec",
     "sitemaps": G + "crawling-indexing/sitemaps/overview",
     "http": "https://developers.google.com/crawling/docs/troubleshooting/http-status-codes",
     "redirects": G + "crawling-indexing/301-redirects",
@@ -31,13 +32,13 @@ SRC = {
     "sd_software": G + "appearance/structured-data/software-app",
     "sd_breadcrumb": G + "appearance/structured-data/breadcrumb",
     "sd_local": G + "appearance/structured-data/local-business",
-    "sd_faq": G + "appearance/structured-data/faqpage",
+    "sd_faq": "https://developers.google.com/search/updates",  # the FAQ page itself was removed in June 2026
     "hreflang": G + "specialty/international/localized-versions",
     "mobile": G + "crawling-indexing/mobile/mobile-sites-mobile-first-indexing",
     "helpful": G + "fundamentals/creating-helpful-content",
     "starter": G + "fundamentals/seo-starter-guide",
     "https": G + "appearance/page-experience",
-    "ai": G + "appearance/ai-features",  # Google: no special optimization is required for AI features
+    "ai": G + "fundamentals/ai-optimization-guide",  # replaced appearance/ai-features in December 2026
     "broken": "https://developers.google.com/crawling/docs/troubleshooting/http-status-codes",
     "soft404": "https://developers.google.com/crawling/docs/troubleshooting/http-status-codes",
     "og": "https://ogp.me/",
@@ -109,11 +110,11 @@ RULES = {
     "images_dimensions": ("performance", "low", "Images without width and height", "Set width and height so layout does not shift while images load.", "cls", 1, False),
     "no_structured_data": ("structured", "medium", "No structured data on the homepage", "Add JSON-LD describing the organisation and website (for example Organization and WebSite).", "sd", 2, False),
     "jsonld_errors": ("structured", "high", "Structured data that fails to parse", "Fix the JSON-LD syntax so search engines can read it.", "sd_general", 1, False),
-    "schema_required": ("structured", "low", "Structured data missing properties Google requires for rich results", "Add the missing required properties listed in the evidence, or remove markup that cannot be completed truthfully.", "sd", 1, False),
-    "faq_rich_result_limited": ("structured", "info", "FAQPage markup: rich results only for government and health sites", "Keep the markup if it helps other consumers, but do not expect FAQ rich results unless the site is a well-known government or health authority.", "sd_faq", 1, False),
+    "schema_required": ("structured", "low", "Structured data missing properties Google requires for rich results", "Add the missing required properties if they are true for the page. Otherwise the markup can stay: it only means no rich result.", "sd", 1, False),
+    "faq_rich_result_limited": ("structured", "info", "FAQPage markup no longer gives a rich result", "Google stopped showing FAQ rich results on 7 May 2026. Valid markup does no harm and can stay; there is no reason to add it for Google.", "sd_faq", 1, False),
     "og_missing": ("structured", "low", "Open Graph title or image missing", "Add og:title, og:description and og:image for link previews.", "og", 1, False),
     "hreflang_issues": ("structured", "medium", "hreflang annotations incomplete", "Each language version needs a self-reference and return links; add x-default where useful.", "hreflang", 2, False),
-    "ai_bots_blocked": ("ai", "info", "AI crawlers blocked in robots.txt", "Decide deliberately. Blocking Google-Extended does not affect Google Search; blocking search-oriented AI bots can remove the site from those answer engines.", "crawlers_google", 1, False),
+    "ai_bots_blocked": ("ai", "info", "AI crawlers blocked in robots.txt", "Decide deliberately. Blocking Google-Extended does not affect Google Search; blocking search-oriented AI bots can remove the site from those answer engines. Agents that fetch a page because a user asked, such as ChatGPT-User and Perplexity-User, may not follow robots.txt, so blocked does not mean unreachable for them.", "crawlers_google", 1, False),
     "llms_txt_missing": ("ai", "info", "No llms.txt file", "Optional. llms.txt is a community proposal, not a search engine requirement.", "llms", 1, True),
     "hsts_missing": ("security", "low", "No Strict-Transport-Security header", "Send an HSTS header once HTTPS is stable everywhere.", "hsts", 1, False),
     "security_headers": ("security", "low", "Common security headers missing", "Add X-Content-Type-Options, a Referrer-Policy and a frame policy.", "headers", 1, False),
@@ -126,8 +127,9 @@ RULES = {
 }
 
 
-def finding(rule_id: str, urls: list[str], evidence: str, detail: dict | None = None, severity: str | None = None, fix: str | None = None) -> dict:
-    cat, sev, title, default_fix, src, effort, heuristic = RULES[rule_id]
+def finding(rule_id: str, urls: list[str], evidence: str, detail: dict | None = None, severity: str | None = None, fix: str | None = None, title: str | None = None) -> dict:
+    cat, sev, default_title, default_fix, src, effort, heuristic = RULES[rule_id]
+    title = title or default_title
     fix = fix or default_fix
     return {
         "id": rule_id,
@@ -150,10 +152,75 @@ def html_pages(crawl: dict) -> list[dict]:
     return [p for p in crawl["pages"] if p.get("kind") == "page" and p.get("status") == 200 and "word_count" in p]
 
 
+def good_to_know(findings: list[dict]) -> list[dict]:
+    """Notes without a deduction or an action. Every format lists them, so they do not stay in audit.json."""
+    return [f for f in findings if f["severity"] == "info"]
+
+
+def unrendered_note(render: dict) -> str | None:
+    """One sentence for every format. Audits saved before this field existed have nothing to say."""
+    n = render.get("unrendered") or 0
+    if not n:
+        return None
+    return f"{n} page{'s' if n != 1 else ''} needed JavaScript rendering and did not get it: {render.get('reason')}. Only the raw HTML was read, so findings about {'their' if n != 1 else 'its'} content may be wrong"
+
+
+def robots_unreachable(robots: dict) -> bool:
+    """A 4xx robots.txt counts as "no file"; a 5xx, a 429 or no answer at all makes Google stop crawling."""
+    st = robots["status"]
+    return st is None or st == 429 or st >= 500
+
+
+def robots_state(robots: dict) -> str:
+    if robots_unreachable(robots):
+        return f"could not be read ({robots['status'] or 'no answer'})"
+    if not robots["present"]:
+        return "missing"
+    return {"wide": "found, but not saved as UTF-8, so its rules are likely ignored", "bytes": "found, but some of it is not UTF-8"}.get(robots.get("not_utf8"), "found")
+
+
+def robots_access(robots: dict) -> dict[str, str]:
+    """What each checked agent may do. Unknown when the rules could not be read, which is not the same as open."""
+    unknown = robots_unreachable(robots) or robots.get("not_utf8") == "wide"
+    return {b: "unknown" if unknown else "allowed" if ok else "blocked" for b, ok in (robots["search_bots"] | robots["ai_bots"]).items()}
+
+
+def answers(pages: list[dict]) -> str:
+    return ", ".join(sorted({f"HTTP {p['status']}" if p.get("status") else p.get("error") or "no answer" for p in pages})) or "no answer"
+
+
+def unread_reason(crawl: dict) -> str | None:
+    """Why there is nothing to score: not one page could be read. None when at least one was."""
+    if html_pages(crawl):
+        return None
+    tried = [p for p in crawl["pages"] if p.get("kind") != "redirect"]
+    if tried and all(p.get("error") == "blocked by robots.txt" for p in tried):
+        return "robots.txt does not allow this audit to read any page"
+    return f"no page could be read ({answers(tried)})"
+
+
+def unread_pages(crawl: dict) -> tuple[list[str], bool]:
+    """Reasons why the score covers only part of the site, and whether that part is too small for a grade:
+    the homepage is missing or at least half of the pages are."""
+    reasons, home = [], crawl["final_url"]
+    home_read = any(p["url"] == home for p in html_pages(crawl))
+    if not home_read:
+        rec = [p for p in crawl["pages"] if p["url"] == home]
+        why = "not an HTML page" if any(p.get("status") == 200 for p in rec) else answers(rec)
+        reasons.append(f"the homepage could not be read ({why})")
+    # A plain 404 or 410 is an answer about the page and a finding. Anything else but 200 hides the page:
+    # refusals, server errors, and the 202 or 405 that bot walls send. Pages closed by robots.txt were not tried.
+    tried = [p for p in crawl["pages"] if p.get("kind") != "redirect" and p.get("error") != "blocked by robots.txt"]
+    unread = [p for p in tried if p.get("status") not in (200, 404, 410)]
+    if unread:
+        reasons.append(f"{len(unread)} of {len(tried)} pages could not be read ({answers(unread)}), so the score describes only the rest")
+    return reasons, not home_read or len(unread) >= len(tried) / 2
+
+
 def indexable(p: dict) -> bool:
     robots = f"{p.get('meta_robots') or ''} {p.get('x_robots') or ''}".lower()
     canonical = p.get("canonical")
-    return "noindex" not in robots and (not canonical or canonical == p["url"])
+    return "noindex" not in robots and (not canonical or canonical == normalize_url(p["url"]))
 
 
 def run_checks(crawl: dict) -> list[dict]:
@@ -165,8 +232,15 @@ def run_checks(crawl: dict) -> list[dict]:
     home = crawl["final_url"]
 
     # Crawl and indexing
-    if not robots["present"]:
+    if robots_unreachable(robots):
+        out.append(finding("robots_missing", [robots["url"]], f"robots.txt returned {robots['status'] or 'no answer'}", severity="high", title="robots.txt could not be read",
+                           fix="Make robots.txt answer with HTTP 200, or 404 if there is none. While it answers with a server error, a 429 or not at all, Google stops crawling the site or falls back to an old copy.") | {"source": SRC["robots_spec"]})
+    elif not robots["present"]:
         out.append(finding("robots_missing", [robots["url"]], f"robots.txt returned {robots['status']}"))
+    elif robots.get("not_utf8"):
+        wide = robots["not_utf8"] == "wide"
+        out.append(finding("robots_missing", [robots["url"]], "The file is saved as UTF-16 or UTF-32" if wide else "The file contains bytes that are not UTF-8", severity="high" if wide else "medium", title="robots.txt is not saved as UTF-8",
+                           fix="Save robots.txt as plain UTF-8 text. " + ("Until then crawlers will likely ignore all its rules, so pages it should close are open." if wide else "Until then crawlers may ignore the lines with these bytes.")) | {"source": SRC["robots_spec"]})
     blocked = [b for b, ok in robots["search_bots"].items() if not ok]
     if robots["present"] and (robots["disallow_all"] or blocked):
         out.append(finding("robots_blocks_site", [robots["url"]], f"Blocked at /: {', '.join(blocked) or 'all user agents'}"))
@@ -178,7 +252,7 @@ def run_checks(crawl: dict) -> list[dict]:
         out.append(finding("sitemap_errors", [f["url"] for f in bad_sm], "; ".join(f"{f['url']}: {f['error']}" for f in bad_sm)))
     if good_sm:
         in_sm = set(sm["urls"])
-        bad = [u for u in in_sm if u in by_url and (by_url[u].get("kind") == "redirect" or (by_url[u].get("status") or 0) >= 400 or (by_url[u].get("kind") == "page" and "word_count" in by_url[u] and not indexable(by_url[u])))]
+        bad = [u for u in in_sm if u not in by_url and isinstance(status.get(u), int) and status[u] >= 400 or u in by_url and (by_url[u].get("kind") == "redirect" or (by_url[u].get("status") or 0) >= 400 or (by_url[u].get("kind") == "page" and "word_count" in by_url[u] and not indexable(by_url[u])))]
         if bad:
             out.append(finding("sitemap_bad_urls", sorted(bad), f"{len(bad)} of the crawled sitemap URLs are not final indexable pages"))
         missing = [p["url"] for p in pages if indexable(p) and not p.get("in_sitemap")]
@@ -224,17 +298,22 @@ def run_checks(crawl: dict) -> list[dict]:
     no_canon = [p["url"] for p in pages if not p.get("canonical")]
     if no_canon:
         out.append(finding("canonical_missing", no_canon, f"{len(no_canon)} of {len(pages)} pages"))
-    elsewhere = [p for p in pages if p.get("canonical") and p["canonical"] != p["url"]]
+    elsewhere = [p for p in pages if p.get("canonical") and canon(p) != p["url"]]
     if elsewhere:
-        out.append(finding("canonical_elsewhere", [p["url"] for p in elsewhere], "; ".join(f"{p['url']} -> {p['canonical']}" for p in elsewhere[:5])))
+        out.append(finding("canonical_elsewhere", [p["url"] for p in elsewhere], "; ".join(f"{p['url']} -> {canon(p)}" for p in elsewhere[:5])))
+    by_key = {normalize_url(u): p for u, p in by_url.items()}
+    status_by_key = {normalize_url(u): st for u, st in status.items()}
+
     def canon_bad(target: str) -> bool:
-        rec = by_url.get(target, {})
-        st = rec.get("status") if rec else status.get(target)
+        if target not in by_url and isinstance(status.get(target), int):
+            return status[target] >= 400  # the answer for this exact spelling, whatever the other one does
+        rec = by_key.get(normalize_url(target), {})
+        st = rec.get("status") if rec else status_by_key.get(normalize_url(target))
         return rec.get("kind") == "redirect" or (isinstance(st, int) and st >= 400)
 
-    broken_canon = [p for p in elsewhere if canon_bad(p["canonical"])]
+    broken_canon = [p for p in elsewhere if canon_bad(canon(p))]
     if broken_canon:
-        out.append(finding("canonical_broken", [p["url"] for p in broken_canon], "; ".join(p["canonical"] for p in broken_canon[:5])))
+        out.append(finding("canonical_broken", [p["url"] for p in broken_canon], "; ".join(canon(p) for p in broken_canon[:5])))
     if probes["not_found_status"] == 200:
         out.append(finding("soft_404", [crawl["origin"] + "/jevseo-…-not-found"], "A random nonexistent URL returned HTTP 200"))
     hv = probes["host_variant"]
@@ -243,8 +322,8 @@ def run_checks(crawl: dict) -> list[dict]:
     temp = [f"{label} answered {st}" for label, st in (("HTTP to HTTPS", probes.get("http_redirect_status")), (hv["host"], hv.get("redirect_status"))) if st in (302, 303, 307)]
     if temp:
         out.append(finding("host_temporary_redirect", [home], "; ".join(temp)))
-    if not crawl["https"] or not probes["http_to_https"]:
-        out.append(finding("no_https", [home], "Homepage over HTTPS: %s; HTTP redirects to HTTPS: %s" % (crawl["https"], probes["http_to_https"])))
+    if not crawl["https"] or probes["http_to_https"] is False:
+        out.append(finding("no_https", [home], "Homepage over HTTPS: %s; HTTP redirects to HTTPS: %s" % (crawl["https"], "not checked" if probes["http_to_https"] is None else probes["http_to_https"])))
     deep = [p["url"] for p in pages if 3 < p.get("depth", 0) < 99]
     if deep:
         out.append(finding("deep_pages", deep, f"{len(deep)} pages deeper than three clicks"))
@@ -300,7 +379,7 @@ def run_checks(crawl: dict) -> list[dict]:
     miss = [p["url"] for p in pages if not p.get("viewport")]
     if miss:
         out.append(finding("viewport_missing", miss, f"{len(miss)} pages"))
-    thin = [p for p in ix if p["word_count"] < 150]
+    thin = [p for p in ix if p["word_count"] < 150 and not p.get("unrendered")]  # an unrendered shell is unknown, not thin
     if thin:
         out.append(finding("thin_content", [p["url"] for p in thin], "; ".join(f"{urlparse(p['url']).path or '/'}: {p['word_count']} words" for p in thin[:8]), {"word_counts": {p["url"]: p["word_count"] for p in thin}}))
     dup = {h: u for h, u in texts.items() if len(u) > 1}
@@ -315,7 +394,7 @@ def run_checks(crawl: dict) -> list[dict]:
         out.append(finding("images_dimensions", [p["url"] for p in dims], f"{sum(p['images']['no_dimensions'] for p in dims)} images without explicit size"))
 
     # Structured data and sharing
-    home_rec = by_url.get(home, {})
+    home_rec = next((p for p in pages if p["url"] == home), {})  # only a homepage that was read, never an error page
     if home_rec and not home_rec.get("schema_types"):
         out.append(finding("no_structured_data", [home], "No JSON-LD or microdata types on the homepage"))
     errs = [p for p in pages if p.get("schema_errors")]
@@ -353,7 +432,7 @@ def run_checks(crawl: dict) -> list[dict]:
     if og:
         out.append(finding("og_missing", og, f"{len(og)} pages lack og:title or og:image"))
     hl = [p for p in pages if p.get("hreflang")]
-    bad_hl = [p["url"] for p in hl if p["url"] not in {normalize_url(h["href"]) for h in p["hreflang"] if h.get("href")}]
+    bad_hl = [p["url"] for p in hl if normalize_url(p["url"]) not in {normalize_url(h["href"]) for h in p["hreflang"] if h.get("href")}]
     if bad_hl:
         out.append(finding("hreflang_issues", bad_hl, f"{len(bad_hl)} pages with hreflang but no self-reference"))
 
@@ -361,7 +440,7 @@ def run_checks(crawl: dict) -> list[dict]:
     blocked_ai = [b for b, ok in robots["ai_bots"].items() if not ok]
     if blocked_ai:
         out.append(finding("ai_bots_blocked", [robots["url"]], "Blocked: " + ", ".join(blocked_ai), {"blocked": blocked_ai}))
-    if not probes["llms_txt"]:
+    if pages and probes["llms_txt"] is False:  # a site that refuses every page refuses this file too
         out.append(finding("llms_txt_missing", [crawl["origin"] + "/llms.txt"], "No llms.txt at the site root"))
 
     # Security and trust
@@ -385,15 +464,125 @@ def run_checks(crawl: dict) -> list[dict]:
     heavy = [p for p in pages if (p.get("bytes") or 0) > 500_000]
     if heavy:
         out.append(finding("heavy_html", [p["url"] for p in heavy], "; ".join(f"{urlparse(p['url']).path or '/'}: {p['bytes'] // 1024} KB" for p in heavy[:6])))
-    ext_bad = [u for u, st in crawl["external_status"].items() if st is not None and st >= 400 and st not in (401, 403, 429, 999)]
+    ext_bad = [u for u, st in crawl["external_status"].items() if isinstance(st, int) and st >= 400 and st not in (401, 403, 429, 999)]
     if ext_bad:
         out.append(finding("broken_external_links", ext_bad, f"{len(ext_bad)} of {len(crawl['external_status'])} sampled outbound links"))
     return out
 
 
-def passed_rules(findings: list[dict]) -> list[str]:
+def canon(p: dict) -> str:
+    return p.get("canonical_url") or p["canonical"]  # audits saved by 0.1.1 have only the short form
+
+
+def is_open(robots: dict) -> bool:
+    return "unknown" not in robots_access(robots).values()
+
+
+CLOSED = "the address used for this check leads to one closed by robots.txt"
+NO_ANSWER = "the address used for this check gave no answer"
+
+
+def alternate_host_unknown(probes: dict) -> bool:
+    """Whether nobody saw what the alternate host serves. A host name that does not exist serves nothing."""
+    hv = probes["host_variant"]
+    return hv["status"] is None and hv.get("exists", True) and not hv["redirects_to_canonical_host"]
+
+
+def not_checked(crawl: dict, findings: list[dict] = ()) -> dict[str, str]:
+    """Rules that could not be checked, with the reason. A rule is a finding, not checked, or passed: never silently passed."""
+    pages, probes, robots, status = html_pages(crawl), crawl["probes"], crawl["robots"], crawl["link_status"]
+    closed = probes.get("closed") or []
+    out = {}
+    if not pages:
+        out |= dict.fromkeys(RULES, unread_reason(crawl))
+    elif not any(p["url"] == crawl["final_url"] for p in pages):
+        out |= dict.fromkeys(("no_structured_data", "hsts_missing", "security_headers", "favicon_missing"), unread_pages(crawl)[0][0])
+    if probes["not_found_status"] is None:
+        out["soft_404"] = CLOSED if "missing_page" in closed else NO_ANSWER
+    if probes["http_to_https"] is None:
+        out["no_https"] = CLOSED if "http" in closed else NO_ANSWER
+    if alternate_host_unknown(probes):
+        out["host_variant"] = CLOSED if "alternate_host" in closed else NO_ANSWER
+    if NO_ANSWER in (out.get("no_https"), out.get("host_variant")):
+        out["host_temporary_redirect"] = NO_ANSWER
+    if probes["llms_txt"] is None:
+        out["llms_txt_missing"] = CLOSED if "llms_txt" in closed else NO_ANSWER
+    if not is_open(robots):
+        out |= dict.fromkeys(("robots_blocks_site", "ai_bots_blocked"), f"robots.txt {robots_state(robots)}")
+    if all(f["error"] for f in crawl["sitemaps"]["files"]):
+        out |= dict.fromkeys(("not_in_sitemap", "sitemap_bad_urls", "orphan_pages"), "no sitemap could be read")
+    if pages:
+        by_key = {normalize_url(p["url"]) for p in crawl["pages"]}
+        known = by_key | {normalize_url(u) for u, st in status.items() if st != "blocked"}
+        links = {l["url"] for p in pages for l in p["links_internal"]}
+        unknown = sum(1 for u in links if status.get(u, "blocked") == "blocked")
+        if unknown:
+            out["broken_internal_links"] = f"{unknown} link target{'s were' if unknown != 1 else ' was'} not requested (files, addresses closed by robots.txt, or over the limit)"
+        targets = {canon(p) for p in pages if p.get("canonical") and canon(p) != p["url"] and normalize_url(canon(p)) not in known}
+        if targets:
+            out["canonical_broken"] = f"{len(targets)} canonical target{'s were' if len(targets) != 1 else ' was'} not requested"
+        if any(u not in {p["url"] for p in crawl["pages"]} and normalize_url(u) in by_key and (st is None or isinstance(st, int) and st >= 400) for u, st in status.items()):
+            out["http_errors"] = "a page that works fails under its other spelling, which is listed as a broken link or sitemap address"
+        shells = sum(1 for p in pages if p.get("unrendered"))
+        if shells:
+            out["thin_content"] = f"{shells} page{'s' if shells != 1 else ''} needed JavaScript and did not get it"
+        sample = crawl["external_status"]
+        total = max(crawl.get("external_total") or 0, len(sample))
+        unclear = total - sum(1 for st in sample.values() if isinstance(st, int) and st not in (401, 403, 429, 999))
+        if unclear:
+            out["broken_external_links"] = f"{unclear} of {total} outbound addresses were not requested or gave no clear answer"
     hit = {f["id"] for f in findings}
-    return [r for r in RULES if r not in hit]
+    return {r: out[r] for r in RULES if r in out and r not in hit}
+
+
+def not_checked_lines(crawl: dict, findings: list[dict]) -> list[tuple[str, str]]:
+    """(checks, reason), one line per reason. Used by every format."""
+    by_reason = defaultdict(list)
+    for rule, reason in not_checked(crawl, findings).items():
+        by_reason[reason].append(RULES[rule][2])
+    return [("; ".join(titles) if len(titles) <= 12 else f"{len(titles)} checks", reason) for reason, titles in by_reason.items()]
+
+
+def not_read(crawl: dict) -> list[dict]:
+    """Every page that was found and not read as a page, with the reason. A plain 404 or 410 was answered and is a finding."""
+    rows = []
+    read = {p["url"] for p in html_pages(crawl)}
+    listed = {p["url"] for p in crawl["pages"]}
+    for p in crawl["pages"]:
+        via = f" (reached through {p['reached_via']})" if p.get("reached_via") else ""
+        if p.get("kind") == "redirect":
+            host = urlparse(p.get("final_url") or p["url"]).netloc
+            if host_key(host) != host_key(crawl["domain"]):
+                rows.append({"url": p["url"], "reason": f"leads to another site, {host}"})
+        elif p.get("error") == "blocked by robots.txt":
+            rows.append({"url": p["url"], "reason": f"closed by robots.txt{via}"})
+        elif p["url"] not in read and p.get("status") not in (404, 410):
+            rows.append({"url": p["url"], "reason": ("not an HTML page" if p.get("status") == 200 else answers([p])) + via})
+    rows += [{"url": u, "reason": "leads to an address closed by robots.txt"} for u, st in crawl["link_status"].items() if st == "blocked" and u not in listed]
+    return rows
+
+
+def not_opened_note(crawl: dict) -> str | None:
+    limits = crawl["limits"]
+    n = limits.get("not_opened") or 0
+    if not n:
+        return None
+    why = [text for hit, text in ((limits.get("hit_page_cap"), "the page cap was reached"), (limits.get("hit_time_budget"), "the time budget ran out")) if hit]
+    return f"{n} more address{'es were' if n != 1 else ' was'} found but not opened ({' and '.join(why) or 'too deep, or one of many parameter addresses'})"
+
+
+def not_read_lines(crawl: dict, limit: int = 30) -> list[str]:
+    """The same list as text, cut after `limit` pages. The workbook has all of them."""
+    rows, note = not_read(crawl), not_opened_note(crawl)
+    lines = [f"{r['url']}: {r['reason']}" for r in rows[:limit]]
+    return lines + ([f"and {len(rows) - limit} more, all in the workbook"] if len(rows) > limit else []) + ([note] if note else [])
+
+
+def passed_rules(findings: list[dict], crawl: dict | None = None) -> list[str]:
+    if crawl is not None and not html_pages(crawl):
+        return []  # nothing was read, so nothing passed
+    skip = {f["id"] for f in findings} | set(not_checked(crawl) if crawl is not None else ())
+    return [r for r in RULES if r not in skip]
 
 
 def generic_anchor(anchor: str) -> bool:

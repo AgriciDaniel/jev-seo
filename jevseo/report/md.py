@@ -9,6 +9,11 @@ def cell(v) -> str:
     return str("" if v is None else v).replace("|", "\\|").replace("\n", " ")
 
 
+def num(v) -> str:
+    """A measured number, or n/a: a value nobody delivered is not zero and not "None"."""
+    return "n/a" if v is None else str(round(v) if isinstance(v, float) else v)
+
+
 def label(v) -> str:
     return cell((v or "").replace("_", " "))
 
@@ -35,8 +40,11 @@ def write_md(vm: dict, path: Path) -> Path:
     add = L.append
     add(f"# Jev SEO audit: {vm['domain']}\n")
     add(f"Audited {d['run']['finished_at']} · {vm['n_fetched']} URLs crawled · {vm['n_pages']} HTML pages · {vm['n_judgments']} Jev judgments · Jev cost ${(vm['ledger'].get('cost_usd') or 0):.4f}\n")
-    add(f"**Overall score: {s['overall']}/100 (grade {s['grade']})**" + (f". {'; '.join(s['caps'])}" if s["caps"] else "") + "\n")
-    if s.get("partial"):
+    if s["overall"] is None:
+        add(f"**No score:** {s['unread']}. Nothing on the site was assessed.\n")
+    else:
+        add(f"**Overall score: {s['overall']}/100 (grade {vm['grade_text']})**" + (f". {'; '.join(s['caps'])}" if s["caps"] else "") + "\n")
+    if s.get("partial") and s["overall"] is not None:
         add(f"> **Partial audit:** {'; '.join(s['partial'])}. The overall score covers only the areas that were assessed.\n")
     add(img(vm, "gauge", "Overall score"))
     add("| Area | Score | Weight | How it is scored |\n|---|---:|---:|---|")
@@ -70,10 +78,14 @@ def write_md(vm: dict, path: Path) -> Path:
 
     add("## Priority actions\n")
     add(img(vm, "impact_effort", "Impact versus effort"))
+    add(vm["actions_note"] + "\n")
     add("| ID | Action | Priority | Impact | Effort | Pages | By | Verify |\n|---|---|---|---:|---|---:|---|---:|")
     for a in vm["actions"]:
         add(f"| {a['action_id']} | {cell(a['title'])}{' (quick win)' if a['quick_win'] else ''} | {a['priority']} {a['priority_text']} | {a['impact']} | {a['effort_text']} | {a['count']} | {a['by']} | {a['needs_review'] or ''} |")
     add("")
+    if vm["good_to_know"]:
+        add("### Good to know\n")
+        add("\n".join(f"- **{f['title']}.** {f['evidence']}. {f['fix']} ([source]({f['source']}))" for f in vm["good_to_know"]) + "\n")
     add(pie("Actions by severity", {k: vm["sev_counts"].get(k, 0) for k in ("critical", "high", "medium", "low")}))
     add(img(vm, "severity_by_category", "Actions by area and severity"))
 
@@ -82,18 +94,18 @@ def write_md(vm: dict, path: Path) -> Path:
         ov, bl = x["overview"], x["backlinks"]
         add("## Search visibility (DataForSEO)\n")
         add(f"Location {x['location_code']}, language {x['language_code']}. Traffic (ETV) is DataForSEO's estimate, not measured visits.\n")
-        add(f"| Ranking keywords | Est. monthly visits | Referring domains | Backlinks | AI answer mentions |\n|---:|---:|---:|---:|---:|\n| {ov.get('count')} | {round(ov['etv']) if ov.get('etv') is not None else 'n/a'} | {bl.get('referring_domains')} | {bl.get('backlinks')} | {(x['mentions'] or {}).get('total')} |\n")
+        add(f"| Ranking keywords | Est. monthly visits | Referring domains | Backlinks | AI answer mentions |\n|---:|---:|---:|---:|---:|\n| {num(ov.get('count'))} | {num(ov.get('etv'))} | {num(bl.get('referring_domains'))} | {num(bl.get('backlinks'))} | {num((x['mentions'] or {}).get('total'))} |\n")
         add(img(vm, "positions", "Ranking keywords by position"))
         add(img(vm, "referring_domains", "Referring domains compared"))
         add("| Keyword | Position | Searches/mo | Ranking page | Jev relevance |\n|---|---:|---:|---|---:|")
         for k in x["ranked"][:20]:
-            add(f"| {cell(k['keyword'])} | {k.get('position')} | {k.get('volume')} | {k['page']} | {'' if k['relevance'] is None else format(k['relevance'], '.2f')} |")
+            add(f"| {cell(k['keyword'])} | {num(k.get('position'))} | {num(k.get('volume'))} | {k['page']} | {'' if k['relevance'] is None else format(k['relevance'], '.2f')} |")
         add("\n### Keywords worth winning\n")
         add(img(vm, "opportunities", "Keyword opportunities"))
         add("| Keyword | Searches/mo | Difficulty | Intent | Jev relevance | Page to own it |\n|---|---:|---:|---|---:|---|")
         for k in x["opportunities"]:
             rel = "" if k.get("relevance") is None else f"{k['relevance']:.2f}"
-            add(f"| {cell(k['keyword'])} | {k.get('volume')} | {k.get('difficulty') if k.get('difficulty') is not None else 'n/a'} | {cell(k.get('intent'))} | {rel} | {k['target']} |")
+            add(f"| {cell(k['keyword'])} | {num(k.get('volume'))} | {num(k.get('difficulty'))} | {cell(k.get('intent'))} | {rel} | {k['target']} |")
         add("")
         if x["serps"]:
             add("| Keyword | Site position | AI Overview | Top 3 |\n|---|---:|---|---|")
@@ -141,6 +153,9 @@ def write_md(vm: dict, path: Path) -> Path:
         if c == "performance":
             add(img(vm, "lighthouse", "Lighthouse scores"))
             add(img(vm, "cwv", "Core Web Vitals field data"))
+            if vm["lab_savings"]:
+                add("| Largest lab opportunities (mobile homepage) | Estimated saving |\n|---|---|")
+                add("\n".join(f"| {cell(title)} | {saving} |" for title, saving in vm["lab_savings"]) + "\n")
         for a in acts:
             tags = [a["priority"], a["severity"], a["by"]]
             if a["needs_review"]:
@@ -154,9 +169,11 @@ def write_md(vm: dict, path: Path) -> Path:
             add("")
 
     add("## Robots access\n")
+    if vm["robots_text"] != "found":
+        add(f"robots.txt {vm['robots_text']}.\n")
     add("| User agent | Access |\n|---|---|")
-    for b, ok in {**vm["search_bots"], **vm["ai_bots"]}.items():
-        add(f"| {b} | {'allowed' if ok else 'blocked'} |")
+    for b, access in vm["bot_access"].items():
+        add(f"| {b} | {access} |")
     add("")
 
     add("## Page inventory\n")
@@ -165,6 +182,15 @@ def write_md(vm: dict, path: Path) -> Path:
         imp = f"{p['importance']:.2f}" if p["importance"] is not None else ""
         add(f"| {p['url']} | {p['depth'] if p['depth'] != 99 else ''} | {p['words']} | {p['inlinks']} | {label(p['page_type'])} | {label(p['intent'])} | {imp} | {label(p['action'])} |")
     add("")
+
+    if vm["not_checked"]:
+        add("## Not checked, or only in part\n")
+        add("\n".join(f"- **{titles}:** {reason}" for titles, reason in vm["not_checked"]) + "\n")
+
+    if vm["not_read_lines"]:
+        add("## Not read\n")
+        add("Nothing on these pages was checked, so a missing finding does not mean that they are fine.\n")
+        add("\n".join(f"- {line}" for line in vm["not_read_lines"]) + "\n")
 
     add("## Method and limits\n")
     add("- Area score: 100 minus, per finding, severity amount (critical 25, high 12, medium 6, low 2) × (0.5 + 0.5 × share of pages affected). Content and AI readiness blend 70% Jev judgment with 30% rules. Performance blends 50% Lighthouse mobile with 50% crawl observations.")
@@ -177,8 +203,10 @@ def write_md(vm: dict, path: Path) -> Path:
         x = vm["dfs"]
         add(f"- DataForSEO: {x['ledger']['requests']} requests, ${x['ledger']['cost_usd']:.4f}" + (f"; data reused from the collection at {x['reused_from']}" if x.get("reused_from") else "") + ". Rankings, volumes, difficulty and traffic (ETV) are DataForSEO estimates. No Search Console or analytics data was used.")
     else:
-        add("- No Search Console, analytics, backlink or keyword data was used (run with --full for DataForSEO).")
+        add(f"- No Search Console, analytics, backlink or keyword data was used ({vm['no_dfs']}).")
+    if vm["render_note"]:
+        add(f"- **{vm['render_note']}.**")
     add("- Scores rank work; they do not predict rankings or traffic.")
     add(f"\n_Generated by jev-seo {d['tool']['version']}._\n")
-    path.write_text("\n".join(L))
+    path.write_text("\n".join(L), encoding="utf-8")
     return path

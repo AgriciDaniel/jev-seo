@@ -106,15 +106,21 @@ def _clean(ax, grid_axis: str | None = None):
         ax.set_axisbelow(True)
 
 
-def gauge(cs: ChartSet, value: int, grade: str, partial: bool = False) -> None:
+def gauge(cs: ChartSet, value: int | None, grade: str, partial: bool = False) -> None:
     fig, ax = plt.subplots(figsize=(2.6, 2.6))
     ax.set_aspect("equal")
     ax.axis("off")
     ax.add_patch(Wedge((0, 0), 1, 0, 360, width=0.16, color=GRID))
-    ax.add_patch(Wedge((0, 0), 1, 90 - 360 * value / 100, 90, width=0.16, color=MAGENTA))
-    ax.text(0, 0.08, f"{value}", ha="center", va="center", fontsize=40, fontweight="bold", color=INK)
-    ax.text(0, -0.38, f"grade {grade}  ·  out of 100", ha="center", va="center", fontsize=8.5, color=INK2)
-    if partial:
+    if value is None:
+        ax.text(0, 0.08, "n/a", ha="center", va="center", fontsize=34, fontweight="bold", color=INK)
+        ax.text(0, -0.38, "No score: nothing could be read", ha="center", va="center", fontsize=6.5, color=STATUS["critical"])
+    else:
+        ax.add_patch(Wedge((0, 0), 1, 90 - 360 * value / 100, 90, width=0.16, color=MAGENTA))
+        ax.text(0, 0.08, f"{value}", ha="center", va="center", fontsize=40, fontweight="bold", color=INK)
+        ax.text(0, -0.38, "out of 100" if grade == "incomplete" else f"grade {grade}  ·  out of 100", ha="center", va="center", fontsize=8.5, color=INK2)
+    if grade == "incomplete":
+        ax.text(0, -0.56, "grade incomplete", ha="center", va="center", fontsize=7.5, fontweight="bold", color=STATUS["critical"])
+    elif partial and value is not None:
         ax.text(0, -0.58, "partial audit", ha="center", va="center", fontsize=8.5, fontweight="bold", color=STATUS["critical"])
     ax.set_xlim(-1.05, 1.05)
     ax.set_ylim(-1.05, 1.05)
@@ -263,7 +269,7 @@ def heatmap(cs: ChartSet, rows: list[str], cols: list[str], matrix: list[list[fl
         for j, v in enumerate(row):
             face = PANEL if v is None else CMAP(v)
             ax.add_patch(FancyBboxPatch((j + 0.06, i + 0.08), 0.88, 0.84, boxstyle="round,pad=0,rounding_size=0.08", color=face, linewidth=0))
-            label = "–" if v is None else f"{v:.2f}"
+            label = "n/a" if v is None else f"{v:.2f}"
             ax.text(j + 0.5, i + 0.5, label, ha="center", va="center", fontsize=7, color=INK if v is None or v < 0.6 else "#ffffff")
     ax.set_xlim(0, len(cols))
     ax.set_ylim(len(rows), 0)

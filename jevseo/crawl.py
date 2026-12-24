@@ -15,7 +15,6 @@ import socket
 import string
 import threading
 import time
-import urllib.robotparser
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -25,12 +24,15 @@ import requests
 from lxml import etree
 
 from jevseo import USER_AGENT
-from jevseo.parse import host_key, normalize_url, parse_page
+from jevseo.parse import clean_url, host_key, normalize_url, parse_page
+from jevseo.robots import Robots, not_utf8
 
 TIMEOUT = 20
 SKIP_EXT = re.compile(r"\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|gz|mp4|mp3|webm|woff2?|ttf|css|js|xml|json|txt|md|markdown|docx?|xlsx?|pptx?)$", re.I)
-AI_BOTS = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-SearchBot", "PerplexityBot", "Google-Extended", "Applebot-Extended", "CCBot", "Bytespider"]
+AI_BOTS = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-SearchBot", "Claude-User", "PerplexityBot", "Perplexity-User", "Google-Extended", "Applebot-Extended",
+           "Meta-ExternalAgent", "Meta-WebIndexer", "Amazonbot", "Amzn-SearchBot", "CCBot", "Bytespider"]
 SEARCH_BOTS = ["Googlebot", "Bingbot"]
+BLOCKED = "blocked by robots.txt"
 SECURITY_HEADERS = ["strict-transport-security", "content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy", "permissions-policy"]
 
 
@@ -60,6 +62,7 @@ class Fetcher:
         self.last = 0.0
         self.requests = 0
         self.public: dict[str, bool] = {}
+        self.may_enter = lambda url: True  # the site's robots.txt rules, set once the file was read
 
     def _pace(self) -> None:
         with self.lock:
@@ -77,15 +80,23 @@ class Fetcher:
         return self.public[host]
 
     def _send(self, method: str, url: str, **kw) -> requests.Response | None:
-        """Follow redirects by hand so every hop passes the private-network guard."""
+        """Follow redirects by hand so every hop passes the private-network guard and robots.txt.
+        The caller checks the first address. A closed target is not requested: the answer then has
+        its address and the history, but no status."""
         history = []
         for _ in range(10):
             if urlparse(url).scheme not in ("http", "https") or not self._allowed_host(url):
                 return None
+            if history and not self.may_enter(url):
+                stopped = requests.Response()
+                stopped.url, stopped.history = url, history
+                return stopped
             self._pace()
             try:
                 r = self.session.request(method, url, timeout=TIMEOUT, allow_redirects=False, **kw)
-            except (requests.RequestException, ValueError):
+            except (requests.RequestException, ValueError, AssertionError):
+                # The libraries below requests contain asserts, and requests passes an AssertionError on. One was
+                # reported from a link check (pull request 3); not reproduced, cause unknown. It must not end the audit.
                 return None
             if r.is_redirect and r.headers.get("location"):
                 history.append(r)
@@ -99,31 +110,34 @@ class Fetcher:
     def get(self, url: str, **kw) -> requests.Response | None:
         return self._send("GET", url, **kw)
 
-    def head(self, url: str) -> int | None:
+    def head(self, url: str) -> int | str | None:
         r = self._send("HEAD", url)
         # Some servers (support.google.com among them) fail HEAD but serve GET: never call a link broken on HEAD alone.
-        if r is None or r.status_code >= 400:
+        if r is None or (r.status_code or 0) >= 400:
             r = self._send("GET", url, stream=True)
-            if r is not None:
+            if r is not None and r.status_code:
                 r.close()
-        return r.status_code if r is not None else None
+        return None if r is None else r.status_code or "blocked"
 
 
 def read_robots(fetcher: Fetcher, origin: str) -> dict:
     url = origin + "/robots.txt"
     r = fetcher.get(url)
-    body = r.text if r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") else ""
-    parser = urllib.robotparser.RobotFileParser()
-    parser.parse(body.splitlines())
+    # RFC 9309: the file is UTF-8. requests would fall back to Latin-1 for text/plain, and a byte order mark would hide the first line.
+    content = r.content if r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") else b""
+    problem = not_utf8(content)
+    body = "" if problem == "wide" else content.decode("utf-8-sig", "replace")
+    parser = Robots(body)
     sitemaps = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", body)
     probe = origin + "/"
     return {
         "url": url,
         "status": r.status_code if r is not None else None,
-        "present": bool(body),
-        "bytes": len(body.encode()),
+        "present": bool(body) or problem == "wide",
+        "bytes": len(content),
+        "not_utf8": problem,
         "sitemaps": sitemaps,
-        "crawl_delay": parser.crawl_delay(USER_AGENT.split("/")[0]) or parser.crawl_delay("*"),
+        "crawl_delay": parser.crawl_delay(USER_AGENT),
         "disallow_all": not parser.can_fetch("*", probe) if body else False,
         "search_bots": {b: parser.can_fetch(b, probe) for b in SEARCH_BOTS},
         "ai_bots": {b: parser.can_fetch(b, probe) for b in AI_BOTS},
@@ -143,7 +157,7 @@ def read_sitemaps(fetcher: Fetcher, urls: list[str], limit: int = 5000) -> dict:
         r = fetcher.get(sm)
         entry = {"url": sm, "status": r.status_code if r is not None else None, "urls": 0, "error": None, "lastmod": 0}
         if r is None or r.status_code != 200:
-            entry["error"] = "unreachable" if r is None else f"HTTP {r.status_code}"
+            entry["error"] = "unreachable" if r is None else f"HTTP {r.status_code}" if r.status_code else BLOCKED
             out.append(entry)
             continue
         content = r.content
@@ -172,8 +186,10 @@ def read_sitemaps(fetcher: Fetcher, urls: list[str], limit: int = 5000) -> dict:
             entry["urls"] = len(locs)
             found.extend(locs)
         out.append(entry)
-    unique = list(dict.fromkeys(normalize_url(u) for u in found))
-    return {"files": out, "urls": unique[:limit], "total_urls": len(unique)}
+    unique: dict[str, str] = {}
+    for u in found:
+        unique.setdefault(normalize_url(u), clean_url(u))
+    return {"files": out, "urls": list(unique.values())[:limit], "total_urls": len(unique)}
 
 
 class Renderer:
@@ -182,23 +198,42 @@ class Renderer:
     def __init__(self):
         self._pw = self._browser = None
         self.available = None
+        self.reason = None  # why the browser could not start
 
-    def render(self, url: str) -> str | None:
-        try:
-            if self._browser is None:
+    def start(self) -> bool:
+        """Only a browser that cannot start ends rendering; one bad page does not."""
+        if self.available is None:
+            try:
                 from playwright.sync_api import sync_playwright
 
                 self._pw = sync_playwright().start()
                 self._browser = self._pw.chromium.launch()
                 self.available = True
-            page = self._browser.new_page(user_agent=USER_AGENT)
-            page.goto(url, wait_until="networkidle", timeout=30000)
-            html = page.content()
-            page.close()
-            return html
-        except Exception:  # noqa: BLE001  rendering is best effort; raw HTML remains the evidence
-            self.available = False
+            except Exception as err:  # noqa: BLE001  rendering is best effort; raw HTML remains the evidence
+                self.available = False
+                self.reason = f"{type(err).__name__}: {(str(err).splitlines() or [''])[0][:160]}"
+        return self.available
+
+    def render(self, url: str) -> str | None:
+        if not self.start():
             return None
+        page = None
+        try:
+            page = self._browser.new_page(user_agent=USER_AGENT)
+            page.goto(url, wait_until="load", timeout=30000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:  # noqa: BLE001  chat widgets and polling never go idle; the page itself is there
+                pass
+            return page.content()
+        except Exception:  # noqa: BLE001  this page stays as raw HTML and is listed as not rendered
+            return None
+        finally:
+            if page is not None:
+                try:
+                    page.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def close(self):
         try:
@@ -224,10 +259,12 @@ def _fetch_page(fetcher: Fetcher, url: str, site_host: str) -> dict:
     rec = {"url": url, "fetched_at": now(), "fetch_ms": elapsed}
     if r is None:
         return rec | {"status": None, "error": "network error or timeout"}
+    if r.status_code is None:
+        return rec | {"status": None, "error": BLOCKED, "final_url": clean_url(r.url), "redirect_chain": [{"url": h.url, "status": h.status_code} for h in r.history]}
     ctype = r.headers.get("content-type", "")
     rec |= {
         "status": r.status_code,
-        "final_url": normalize_url(r.url),
+        "final_url": clean_url(r.url),
         "redirect_chain": [{"url": h.url, "status": h.status_code} for h in r.history],
         "content_type": ctype.split(";")[0].strip(),
         "bytes": len(r.content),
@@ -262,21 +299,28 @@ def needs_render(rec: dict) -> bool:
     return rec.get("status") == 200 and "raw_word_count" in rec and rec["raw_word_count"] < 60 and rec.get("script_count", 0) >= 3
 
 
-def rerender(rec: dict, renderer: Renderer, site_host: str) -> dict:
-    """Main-thread only: Playwright's sync objects are bound to their creating thread."""
-    html = renderer.render(rec["final_url"])
+def rerender(rec: dict, renderer: Renderer | None, site_host: str) -> dict:
+    """Main-thread only: Playwright's sync objects are bound to their creating thread.
+    A JavaScript shell that could not be rendered is marked, so its empty text is not taken for the page."""
+    html = renderer.render(rec["final_url"]) if renderer else None
     if not html:
-        return rec
+        return rec | {"unrendered": True} if needs_render(rec) else rec
     facts = parse_page(rec["final_url"], html, site_host)
     if facts["word_count"] <= rec.get("word_count", 0):
         return rec
     return rec | facts | {"rendered": True, "js_dependent": True}
 
 
+def render_reason(renderer: Renderer | None) -> str:
+    if renderer is None:
+        return "rendering was switched off"
+    return f"the browser did not start ({renderer.reason})" if renderer.available is False else "the page failed in the browser or the time budget ran out"
+
+
 def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int = 6, render_mode: str = "auto", time_budget: int = 600, log=print) -> dict:
     if not re.match(r"^https?://", start_url):
         start_url = "https://" + start_url
-    start = normalize_url(start_url)
+    start = clean_url(start_url)
     host = urlparse(start).netloc
     if not public_host(host.split(":")[0]):
         raise SystemExit(f"Refusing to crawl {host}: it does not resolve to a public address.")
@@ -285,36 +329,70 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     home = fetcher.get(start)
     if home is None:
         raise SystemExit(f"Could not reach {start}.")
-    final_home = normalize_url(home.url)
+    # Pages are keyed by normalize_url, so /about and /about/ are one page. `real` keeps the address to
+    # request and show: the first spelling seen, then the one that answered.
+    real: dict[str, str] = {}
+    spellings: dict[str, set[str]] = {}
+    dead: dict[str, int | None] = {}  # a spelling that fails while the page may work under the other one
+
+    def key(u: str) -> str:
+        k, address = normalize_url(u), clean_url(u)
+        real.setdefault(k, address)
+        spellings.setdefault(k, set()).add(address)
+        return k
+
+    def address(u: str) -> str:
+        """The page's one real address, or the broken spelling as it was written."""
+        return clean_url(u) if clean_url(u) in dead else real.get(normalize_url(u), u)
+
+    def failed(st) -> bool:
+        return st is None or isinstance(st, int) and st >= 400
+
+    final_home = key(home.url)
     origin = f"{urlparse(final_home).scheme}://{urlparse(final_home).netloc}"
     site = host_key(urlparse(final_home).netloc)
-    log(f"homepage {start} -> {final_home} (HTTP {home.status_code})")
+    log(f"homepage {start} -> {real[final_home]} (HTTP {home.status_code})")
 
     robots = read_robots(fetcher, origin)
     parser = robots.pop("_parser")
+
+    def may_enter(url: str) -> bool:
+        return host_key(urlparse(url).netloc) != site or parser.can_fetch(USER_AGENT, url)
+
+    fetcher.may_enter = may_enter
     if robots["crawl_delay"]:
         fetcher.delay = min(float(robots["crawl_delay"]), 5.0)
         workers = 1
     sitemap_urls = robots["sitemaps"] or [origin + "/sitemap.xml"]
     sitemaps = read_sitemaps(fetcher, sitemap_urls)
-    in_sitemap = {u for u in sitemaps["urls"] if host_key(urlparse(u).netloc) == site}
+    in_sitemap = {key(u) for u in sitemaps["urls"] if host_key(urlparse(u).netloc) == site}
     log(f"robots.txt {'found' if robots['present'] else 'missing'}; sitemap URLs {sitemaps['total_urls']}")
 
     # Site-level probes: HTTP to HTTPS, host variant, soft 404, llms.txt
-    probes = {}
+    # A probe that a redirect leads to a closed address is not followed: it is listed in "closed" and has no result (None).
+    # A probe without an answer has no result either.
+    probes = {"closed": []}
+
+    def probe(name: str, url: str) -> requests.Response | None:
+        r = fetcher.get(url)
+        if r is not None and r.status_code is None:
+            probes["closed"].append(name)
+        return r
+
     http_home = "http://" + urlparse(final_home).netloc + "/"
-    r = fetcher.get(http_home)
-    probes["http_to_https"] = bool(r is not None and r.url.startswith("https://"))
+    r = probe("http", http_home)
+    probes["http_to_https"] = True if r is not None and r.url.startswith("https://") else None if r is None or "http" in probes["closed"] else False
     probes["http_redirect_status"] = r.history[0].status_code if r is not None and r.history else None
     alt = urlparse(final_home).netloc
     alt = alt[4:] if alt.startswith("www.") else "www." + alt
-    r = fetcher.get(f"{urlparse(final_home).scheme}://{alt}/")
-    probes["host_variant"] = {"host": alt, "status": r.status_code if r is not None else None, "redirect_status": r.history[0].status_code if r is not None and r.history else None, "redirects_to_canonical_host": bool(r is not None and host_key(urlparse(r.url).netloc) == site and urlparse(r.url).netloc == urlparse(final_home).netloc)}
+    alt_home = f"{urlparse(final_home).scheme}://{alt}/"
+    r = probe("alternate_host", alt_home)
+    probes["host_variant"] = {"host": alt, "exists": fetcher._allowed_host(alt_home), "status": r.status_code if r is not None else None, "redirect_status": r.history[0].status_code if r is not None and r.history else None, "redirects_to_canonical_host": bool(r is not None and host_key(urlparse(r.url).netloc) == site and urlparse(r.url).netloc == urlparse(final_home).netloc)}
     junk = "".join(random.choices(string.ascii_lowercase, k=14))
-    r = fetcher.get(f"{origin}/jevseo-{junk}-not-found")
+    r = probe("missing_page", f"{origin}/jevseo-{junk}-not-found")
     probes["not_found_status"] = r.status_code if r is not None else None
-    r = fetcher.get(origin + "/llms.txt")
-    probes["llms_txt"] = bool(r is not None and r.status_code == 200 and "html" not in r.headers.get("content-type", "") and len(r.text.strip()) > 20)
+    r = probe("llms_txt", origin + "/llms.txt")
+    probes["llms_txt"] = None if r is None or r.status_code is None else bool(r.status_code == 200 and "html" not in r.headers.get("content-type", "") and len(r.text.strip()) > 20)
 
     renderer = Renderer() if render_mode != "never" else None
     pages: dict[str, dict] = {}
@@ -327,7 +405,24 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     deadline = time.monotonic() + time_budget
 
     def allowed(u: str) -> bool:
-        return parser.can_fetch(USER_AGENT, u) if robots["present"] else True
+        return may_enter(real.get(u, u))
+
+    def other_spellings() -> list[dict]:
+        """Pages that failed, fetched again under a spelling that a link or the sitemap used in the meantime."""
+        found = []
+        for k, p in pages.items():
+            if p.get("kind") != "page" or p.get("error") == BLOCKED or not failed(p.get("status")):
+                continue
+            for other in spellings.get(k, set()) - {real[k]} - set(dead):
+                if not may_enter(other) or time.monotonic() >= deadline:
+                    continue
+                rec = fetch_page(fetcher, other, site) | {"url": k}
+                if failed(rec.get("status")):
+                    dead[other] = rec.get("status")
+                    continue
+                dead[real[k]], real[k] = p.get("status"), other
+                found.append(rerender(rec, renderer, site) if needs_render(rec) else rec)
+        return found
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while (queue or sitemap_seed) and len(pages) < max_pages and time.monotonic() < deadline:
@@ -338,7 +433,7 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                     continue
                 if not allowed(u):
                     blocked.append(u)
-                    pages[u] = {"url": u, "status": None, "error": "blocked by robots.txt", "depth": depth.get(u)}
+                    pages[u] = {"url": u, "status": None, "error": BLOCKED, "depth": depth.get(u)}
                     continue
                 batch.append(u)
                 pages[u] = {}
@@ -349,13 +444,23 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                     if u not in pages:
                         queue.append(u)
                 continue
-            results = list(pool.map(lambda u: fetch_page(fetcher, u, site), batch))
-            if renderer and renderer.available is not False:
-                results = [rerender(rec, renderer, site) if render_mode == "always" and rec.get("status") == 200 and "word_count" in rec or needs_render(rec) else rec for rec in results]
-            for rec in results:
+            results = list(pool.map(lambda u: fetch_page(fetcher, real[u], site) | {"url": u}, batch))
+            for i, rec in enumerate(results):
+                if needs_render(rec) or render_mode == "always" and rec.get("status") == 200 and "word_count" in rec:
+                    results[i] = rerender(rec, renderer if time.monotonic() < deadline else None, site)
+            todo = deque(results)
+            while True:
+                todo.extend([] if todo else other_spellings())
+                if not todo:
+                    break
+                rec = todo.popleft()
                 u = rec["url"]
                 rec["depth"] = depth.get(u, 99)
-                target = rec.get("final_url") or u
+                target = u
+                if rec.get("final_url"):
+                    target = normalize_url(rec["final_url"])
+                    if target == u or target not in pages:  # a redirect never renames a page that was already read
+                        real[target] = rec["final_url"]
                 if target != u:
                     # Keep the redirect as its own record; the content belongs to the target only.
                     pages[u] = {k: rec.get(k) for k in ("url", "status", "final_url", "redirect_chain", "fetched_at", "depth")} | {
@@ -363,17 +468,19 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
                         "status": rec["redirect_chain"][0]["status"] if rec.get("redirect_chain") else rec.get("status"),
                         "final_status": rec.get("status"),
                         "in_sitemap": u in in_sitemap,
-                    }
+                    } | ({"error": BLOCKED} if rec.get("error") == BLOCKED else {})
                     if target in pages or host_key(urlparse(target).netloc) != site:
                         continue
                     depth[target] = min(depth.get(target, 99), rec["depth"])
                     rec = rec | {"url": target, "reached_via": u, "depth": depth[target]}
                     u = target
+                if rec.get("error") == BLOCKED:
+                    blocked.append(u)
                 rec["kind"] = "page"
                 rec["in_sitemap"] = u in in_sitemap
                 pages[u] = rec
                 for link in rec.get("links_internal", []):
-                    v = link["url"]
+                    v = key(link["url"])
                     if urlparse(v).query and len(pages) > max_pages // 2:
                         continue
                     if v not in depth or depth[v] > rec["depth"] + 1:
@@ -387,25 +494,13 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
     hit_time = time.monotonic() >= deadline
     hit_cap = sum(1 for p in pages.values() if p.get("kind") != "redirect") >= max_pages or len(pages) >= max_pages
 
-    # Inlinks and link status for internal targets never crawled (bounded HEAD checks).
-    inlinks: dict[str, int] = {}
-    anchors: dict[str, list[str]] = {}
-    for rec in pages.values():
-        for link in {l["url"]: l for l in rec.get("links_internal", [])}.values():
-            if link["url"] != rec["url"]:
-                inlinks[link["url"]] = inlinks.get(link["url"], 0) + 1
-                if link["anchor"]:
-                    anchors.setdefault(link["url"], []).append(link["anchor"])
-    redirect_to = {u: p["final_url"] for u, p in pages.items() if p.get("kind") == "redirect" and p.get("final_url")}
-    for src, n in list(inlinks.items()):
-        target = redirect_to.get(src)
-        if target and target != src:
-            inlinks[target] = inlinks.get(target, 0) + n
-            anchors.setdefault(target, []).extend(anchors.get(src, []))
+    # Link status for internal targets never crawled (bounded HEAD checks).
+    redirect_to = {u: normalize_url(p["final_url"]) for u, p in pages.items() if p.get("kind") == "redirect" and p.get("final_url")}
+    linked = list(dict.fromkeys([v for rec in pages.values() for v in (key(l["url"]) for l in rec.get("links_internal", [])) if v != rec["url"]] + list(redirect_to.values())))
     # A link is broken when its final destination fails; robots-blocked targets are unknown, not broken.
     status_of = {}
     for u, p in pages.items():
-        if p.get("error") == "blocked by robots.txt":
+        if p.get("error") == BLOCKED:
             status_of[u] = "blocked"
         elif p.get("kind") == "redirect":
             final = p.get("final_status")
@@ -413,10 +508,32 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         else:
             status_of[u] = p.get("status")
     log("checking link targets and a sample of outbound links")
-    unchecked = [u for u in inlinks if u not in status_of and not SKIP_EXT.search(urlparse(u).path) and allowed(u)][:150]
+    unchecked = [u for u in linked if u not in status_of and not SKIP_EXT.search(urlparse(u).path) and allowed(u)][:150]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for u, st in zip(unchecked, pool.map(fetcher.head, unchecked)):
+        for u, st in zip(unchecked, pool.map(lambda u: fetcher.head(real[u]), unchecked)):
             status_of[u] = st
+        # The other spelling of a page that works may still be a broken link. Spellings seen redirecting are fine.
+        seen = {h["url"] for p in pages.values() for h in p.get("redirect_chain") or []}
+        others = [(k, s) for k in status_of if status_of[k] != "blocked" for s in sorted(spellings.get(k, set()) - {real[k]} - set(dead) - seen) if may_enter(s)][:100]
+        for (k, other), st in zip(others, pool.map(lambda ks: fetcher.head(ks[1]), others)):
+            if failed(st):
+                dead[other] = st
+            elif failed(status_of[k]) and k not in pages:
+                dead[real[k]], real[k], status_of[k] = status_of[k], other, st
+
+    inlinks: dict[str, int] = {}
+    anchors: dict[str, list[str]] = {}
+    for rec in pages.values():
+        for v, link in {key(l["url"]): l for l in rec.get("links_internal", []) if clean_url(l["url"]) not in dead}.items():
+            if v != rec["url"]:
+                inlinks[v] = inlinks.get(v, 0) + 1
+                if link["anchor"]:
+                    anchors.setdefault(v, []).append(link["anchor"])
+    for src, n in list(inlinks.items()):
+        target = redirect_to.get(src)
+        if target and target != src:
+            inlinks[target] = inlinks.get(target, 0) + n
+            anchors.setdefault(target, []).extend(anchors.get(src, []))
     externals = list(dict.fromkeys(l["url"] for p in pages.values() for l in p.get("links_external", [])))
     ext_sample = externals[:80]
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -426,11 +543,27 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         p["inlinks"] = inlinks.get(u, 0)
         p["inlink_anchors"] = sorted(set(anchors.get(u, [])))[:15]
 
+    known = in_sitemap | {key(l["url"]) for p in pages.values() for l in p.get("links_internal", [])}
+    # A link that leads to a closed address is listed by checks.not_read, so it is not counted here as well.
+    not_opened = sum(1 for u in known - set(pages) if not SKIP_EXT.search(urlparse(u).path) and status_of.get(u) != "blocked")
+    # From here on every reference to a page uses its one real address; broken spellings keep their own.
+    sitemaps["urls"] = [address(u) for u in sitemaps["urls"]]
+    listed = set(sitemaps["urls"])
+    for p in pages.values():
+        p["url"] = real.get(p["url"], p["url"])
+        if "reached_via" in p:
+            p["reached_via"] = real.get(p["reached_via"], p["reached_via"])
+        if "in_sitemap" in p:
+            p["in_sitemap"] = p["url"] in listed
+        for link in p.get("links_internal", []):
+            link["url"] = address(link["url"])
+    status_of = {real.get(u, u): st for u, st in status_of.items()} | dead
     home_rec = pages.get(final_home, {})
+    unrendered = sum(1 for p in pages.values() if p.get("unrendered"))
     return {
         "input_url": start_url,
         "start_url": start,
-        "final_url": final_home,
+        "final_url": real[final_home],
         "origin": origin,
         "domain": site,
         "https": final_home.startswith("https://"),
@@ -441,8 +574,9 @@ def crawl(start_url: str, max_pages: int = 60, max_depth: int = 5, workers: int 
         "link_status": status_of,
         "external_status": ext_status,
         "external_total": len(externals),
-        "blocked_by_robots": blocked,
-        "render": {"mode": render_mode, "browser_available": renderer.available if renderer else None, "homepage_rendered": home_rec.get("rendered", False)},
+        "blocked_by_robots": [real.get(u, u) for u in blocked],
+        "render": {"mode": render_mode, "browser_available": renderer.available if renderer else None, "homepage_rendered": home_rec.get("rendered", False),
+                   "unrendered": unrendered, "reason": render_reason(renderer) if unrendered else None},
         "requests": fetcher.requests,
-        "limits": {"max_pages": max_pages, "max_depth": max_depth, "time_budget_s": time_budget, "hit_page_cap": hit_cap, "hit_time_budget": hit_time},
+        "limits": {"max_pages": max_pages, "max_depth": max_depth, "time_budget_s": time_budget, "hit_page_cap": hit_cap, "hit_time_budget": hit_time, "not_opened": not_opened},
     }

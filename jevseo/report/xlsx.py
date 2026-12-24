@@ -77,8 +77,8 @@ def write_xlsx(vm: dict, path: Path) -> Path:
     ws["A1"].font = Font(name="Inter Display", bold=True, size=20)
     ws["A2"] = f"Audited {d['run']['finished_at']} · {vm['n_fetched']} URLs crawled · {vm['n_pages']} HTML pages · Jev {vm['ledger'].get('model_returned') or 'not used'}"
     ws["A2"].font = Font(name="Inter", size=10, color="52514E")
-    ws["A4"], ws["B4"] = "Overall score", s["overall"]
-    ws["A5"], ws["B5"] = "Grade", s["grade"] + (" (partial audit)" if s.get("partial") else "")
+    ws["A4"], ws["B4"] = "Overall score", s["overall"] if s["overall"] is not None else "n/a"
+    ws["A5"], ws["B5"] = "Grade", f"No score: {s['unread']}" if s["overall"] is None else s["grade"] + (" (partial audit)" if s.get("partial") else "")
     ws["A6"], ws["B6"] = "Jev cost (USD)", vm["ledger"].get("cost_usd") or 0
     ws["B6"].number_format = "$0.0000"
     ws["A7"], ws["B7"] = "DataForSEO cost (USD)", (vm["dfs"]["ledger"]["cost_usd"] if vm.get("dfs") else "not used")
@@ -232,18 +232,27 @@ def write_xlsx(vm: dict, path: Path) -> Path:
     facts = [
         ["Final homepage URL", site["final_url"]],
         ["HTTPS", "yes" if site["https"] else "no"],
-        ["HTTP redirects to HTTPS", "yes" if site["probes"]["http_to_https"] else "no"],
-        ["Alternate host", f"{site['probes']['host_variant']['host']} -> status {site['probes']['host_variant']['status']}, redirects to preferred: {site['probes']['host_variant']['redirects_to_canonical_host']}"],
-        ["Nonexistent URL status", site["probes"]["not_found_status"]],
-        ["robots.txt", "present" if site["robots"]["present"] else "missing"],
+        ["HTTP redirects to HTTPS", vm["probe_text"]["https"]],
+        ["Alternate host", vm["probe_text"]["alternate"]],
+        ["Nonexistent URL status", site["probes"]["not_found_status"] or vm["probe_text"]["missing"]],
+        ["robots.txt", vm["robots_text"]],
         ["Sitemaps declared", ", ".join(site["robots"]["sitemaps"]) or "none"],
         ["Sitemap URLs", site["sitemaps"]["total_urls"]],
-        ["llms.txt", "present" if site["probes"]["llms_txt"] else "not found"],
+        ["llms.txt", vm["probe_text"]["llms_txt"]],
         ["Render mode", site["render"]["mode"]],
+        ["Pages not rendered", vm["render_note"] or "none"],
         ["Requests made", site["requests"]],
         ["Page cap reached", "yes" if site["limits"]["hit_page_cap"] else "no"],
-    ] + [[f"Search bot: {b}", "allowed" if ok else "blocked"] for b, ok in site["robots"]["search_bots"].items()] + [[f"AI bot: {b}", "allowed" if ok else "blocked"] for b, ok in site["robots"]["ai_bots"].items()]
+    ] + [[f"Search bot: {b}", vm["bot_access"][b]] for b in site["robots"]["search_bots"]] + [[f"AI bot: {b}", vm["bot_access"][b]] for b in site["robots"]["ai_bots"]]
+    facts += [["Not checked, or only in part", f"{titles}: {reason}"] for titles, reason in vm["not_checked"]]
+    facts += [[f"Good to know: {f['title']}", f"{f['evidence']}. {f['fix']}"] for f in vm["good_to_know"]]
     table(wt, ["Check", "Value"], facts, [34, 90])
+
+    # ---------------- Not read
+    if vm["not_read_lines"]:
+        wn = wb.create_sheet("Not read")
+        rows = [[r["url"], r["reason"]] for r in vm["not_read"]] + ([["Other addresses", vm["not_opened"]]] if vm["not_opened"] else [])
+        table(wn, ["Not read, so not checked", "Why"], rows, [80, 70])
 
     # ---------------- Performance
     wf = wb.create_sheet("Performance")
@@ -293,7 +302,8 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         wcm = wb.create_sheet("Competitors")
         rd = {r["domain"]: r.get("referring_domains") for r in x.get("referring_domains") or []}
         rows = [[c["domain"], c.get("shared_keywords"), round(c["avg_position"], 1) if c.get("avg_position") is not None else None, c.get("keywords"), round(c["etv"]) if c.get("etv") is not None else None, rd.get(c["domain"])] for c in x.get("competitors_all") or []]
-        rows.insert(0, [d["site"]["domain"] + " (this site)", None, None, (x.get("overview") or {}).get("count"), round((x.get("overview") or {}).get("etv") or 0), rd.get(d["site"]["domain"])])
+        etv = (x.get("overview") or {}).get("etv")
+        rows.insert(0, [d["site"]["domain"] + " (this site)", None, None, (x.get("overview") or {}).get("count"), round(etv) if etv is not None else None, rd.get(d["site"]["domain"])])
         table(wcm, ["Domain", "Shared keywords", "Avg position", "Ranking keywords", "Est. visits (ETV)", "Referring domains"], rows, [34, 14, 12, 16, 16, 16])
         ws2 = wb.create_sheet("SERPs")
         rows = [[s2["keyword"], s2["own_position"], "yes" if s2["ai_overview"] else "no", "yes" if s2["ai_overview_cites_site"] else "no", ", ".join(s2["ai_overview_domains"]), ", ".join(s2["features"]), "\n".join(f"{t['position']}. {t['domain']}" for t in s2["top"])] for s2 in x.get("serps") or []]
@@ -302,7 +312,7 @@ def write_xlsx(vm: dict, path: Path) -> Path:
         wm2 = wb.create_sheet("AI mentions")
         rows = [[i.get("platform"), i.get("model"), i.get("question"), i.get("ai_search_volume"), ", ".join(i.get("sources") or [])] for i in m.get("items") or []]
         table(wm2, ["Platform", "Model", "Question", "AI search volume", "Sources cited"], rows, [14, 20, 60, 14, 50])
-        wm2.cell(len(rows) + 3, 1, f"Total mentions reported by DataForSEO LLM Mentions: {m.get('total')}. Showing a sample of {len(rows)}.").font = Font(name="Inter", italic=True, size=9)
+        wm2.cell(len(rows) + 3, 1, f"Total mentions reported by DataForSEO LLM Mentions: {m.get('total') if m.get('total') is not None else 'n/a'}. Showing a sample of {len(rows)}.").font = Font(name="Inter", italic=True, size=9)
 
     # ---------------- Charts (images from the report)
     wc = wb.create_sheet("Charts")
@@ -321,11 +331,11 @@ def write_xlsx(vm: dict, path: Path) -> Path:
     notes = [
         ["Pipeline", "Crawl (code) -> rules (code) -> Jev typed judgments -> PageSpeed Insights -> scoring and ranking (code) -> narrative (lead agent)."],
         ["Area score", "100 minus, per finding, severity amount (critical 25, high 12, medium 6, low 2) x (0.5 + 0.5 x share of pages affected). Content and AI readiness blend 70% Jev judgment and 30% rules; performance blends 50% Lighthouse mobile and 50% crawl observations."],
-        ["Overall", "Weighted mean of scored areas; unscored areas excluded, never zero. Blocked site capped at 20; no reliable HTTPS capped at 60."],
-        ["Impact", "Severity weight (10/6/3/1) x (0.6 + 0.4 x reach) x (0.6 + 0.8 x max Jev importance of affected pages), scaled to 100."],
+        ["Overall", "Weighted mean of scored areas; unscored areas excluded, never zero. No score when no page could be read. Capped at 20 when the site or homepage is closed to search engines; no reliable HTTPS capped at 60."],
+        ["Impact", "Severity weight (10/6/3/1) x (0.6 + 0.4 x reach) x (0.6 + 0.8 x max Jev importance of affected pages), scaled to 100. " + vm["actions_note"].replace("By column", "Judged by column")],
         ["Jev bands", "Choice and Score decisive at confidence >= 0.80; Noul decisive at P(yes) >= 0.80 or <= 0.20; everything else needs a human check."],
         ["Jev ledger", str(vm["ledger"])],
-        ["DataForSEO", f"{vm['dfs']['ledger']['requests']} requests, ${vm['dfs']['ledger']['cost_usd']:.4f} as reported per call; volumes, difficulty and ETV are DataForSEO estimates" if vm.get("dfs") else "Not used (run with --full)"],
+        ["DataForSEO", f"{vm['dfs']['ledger']['requests']} requests, ${vm['dfs']['ledger']['cost_usd']:.4f} as reported per call; volumes, difficulty and ETV are DataForSEO estimates" if vm.get("dfs") else f"Not used ({vm['no_dfs']})"],
         ["Status authority", "The Actions sheet Status column is the only editable status. Summary counts update from it. PDF and Markdown are dated snapshots."],
         ["Limits", "No Search Console, analytics, backlink or keyword volume data. Scores are an internal rubric, not ranking or traffic predictions. Jev answers are model judgments, not measurements."],
     ]

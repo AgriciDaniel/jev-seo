@@ -45,7 +45,7 @@
       {{ chart('categories') }}
     </div>
   </div>
-  <div class="cover-foot">{% if scores.partial %}<b>Partial audit:</b> {{ scores.partial | join('; ') }}. {% endif %}Scores are an internal rubric for prioritising work, not a prediction of rankings or traffic. Method, formulas and sources are in the appendix.</div>
+  <div class="cover-foot">{% if scores.overall is none %}<b>No score:</b> {{ scores.unread }}. {% elif scores.partial %}<b>Partial audit:</b> {{ scores.partial | join('; ') }}. {% endif %}Scores are an internal rubric for prioritising work, not a prediction of rankings or traffic. Method, formulas and sources are in the appendix.</div>
 </section>
 
 <!-- EXECUTIVE SUMMARY -->
@@ -54,7 +54,7 @@
   <h2>What matters most on {{ domain }}</h2>
   {% for para in narrative.executive_summary %}<p class="lede">{{ para }}</p>{% endfor %}
   <div class="tiles">
-    <div class="tile"><div class="v">{{ scores.overall }}<span class="small muted">/100</span></div><div class="l">overall score, grade {{ scores.grade }}</div></div>
+    <div class="tile">{% if scores.overall is none %}<div class="v">n/a</div><div class="l">No score: nothing could be read</div>{% else %}<div class="v">{{ scores.overall }}<span class="small muted">/100</span></div><div class="l">overall score, grade {{ grade_text }}</div>{% endif %}</div>
     <div class="tile"><div class="v">{{ p1_count }}</div><div class="l">fix-first actions</div></div>
     <div class="tile"><div class="v">{{ quick_wins | length }}</div><div class="l">quick wins</div></div>
     <div class="tile jev"><div class="v">{{ decisive_share }}%</div><div class="l">Jev answers decisive</div></div>
@@ -123,7 +123,7 @@
     <div>{{ chart('categories') }}</div>
   </div>
   {% if scores.caps %}<div class="note"><b>Score cap:</b> {{ scores.caps | join('; ') }}</div>{% endif %}
-  {% if scores.partial %}<div class="note"><b>Partial audit:</b> {{ scores.partial | join('; ') }}. The overall score covers only the areas that were assessed.</div>{% endif %}
+  {% if scores.overall is none %}<div class="note"><b>No score:</b> {{ scores.unread }}. Nothing on the site was assessed.</div>{% elif scores.partial %}<div class="note"><b>Partial audit:</b> {{ scores.partial | join('; ') }}. The overall score covers only the areas that were assessed.</div>{% endif %}
   <table>
     <tr><th>Area</th><th class="num">Score</th><th class="num">Weight</th><th class="num">Actions</th><th>How it is scored</th></tr>
     {% for c, name in scores.category_names.items() %}
@@ -140,7 +140,7 @@
 <section class="section">
   <div class="kicker">Priorities</div>
   <h2>What to fix first</h2>
-  <p class="lede">Impact combines severity, how many pages are affected and how important Jev judged those pages to be. Effort is a planning estimate, not a quote.</p>
+  <p class="lede">Impact combines severity, how many pages are affected and how important Jev judged those pages to be. Effort is a planning estimate, not a quote. {{ actions_note | safe }}</p>
   {{ chart('impact_effort', 'Each dot is one action; labelled dots are fix-first or high impact. Colour shows priority.') }}
   <table>
     <tr><th>ID</th><th>Action</th><th>Priority</th><th class="num">Impact</th><th>Effort</th><th class="num">Pages</th><th>By</th></tr>
@@ -148,6 +148,7 @@
     <tr><td><b>{{ a.action_id }}</b></td><td>{{ a.title }}{% if a.quick_win %} <span class="chip qw">quick win</span>{% endif %}</td><td><span class="chip pri pri-{{ a.priority }}">{{ a.priority }}</span> {{ a.priority_text }}</td><td class="num">{{ a.impact }}</td><td>{{ a.effort_text }}</td><td class="num">{{ a.count }}</td><td><span class="chip {{ a.by_class }}">{{ a.by }}</span></td></tr>
     {% endfor %}
   </table>
+  {% if good_to_know %}<h3>Good to know</h3><ul>{% for f in good_to_know %}<li><b>{{ f.title }}.</b> {{ f.evidence }}. {{ f.fix }}</li>{% endfor %}</ul>{% endif %}
 </section>
 
 <!-- SITE STRUCTURE -->
@@ -167,11 +168,11 @@
   <h2>Where the site ranks today</h2>
   <p class="lede">Google rankings, estimated traffic and links for {{ domain }} (location {{ dfs.location_code }}, language {{ dfs.language_code }}). Traffic is DataForSEO's estimate from rankings and search volumes, not measured visits.</p>
   <div class="tiles">
-    <div class="tile"><div class="v">{{ dfs.overview.count if dfs.overview.count is not none else 'n/a' }}</div><div class="l">keywords ranking in Google</div></div>
-    <div class="tile"><div class="v">{{ (dfs.overview.etv | round | int) if dfs.overview.etv is not none else 'n/a' }}</div><div class="l">estimated monthly visits (ETV)</div></div>
-    <div class="tile"><div class="v">{{ dfs.backlinks.referring_domains if dfs.backlinks.referring_domains is not none else 'n/a' }}</div><div class="l">referring domains</div></div>
-    <div class="tile"><div class="v">{{ dfs.backlinks.backlinks if dfs.backlinks.backlinks is not none else 'n/a' }}</div><div class="l">backlinks</div></div>
-    <div class="tile jev"><div class="v">{{ dfs.mentions.total if dfs.mentions and dfs.mentions.total is not none else 'n/a' }}</div><div class="l">mentions in AI answers</div></div>
+    <div class="tile"><div class="v">{{ dfs.overview.count if dfs.overview.count is number else 'n/a' }}</div><div class="l">keywords ranking in Google</div></div>
+    <div class="tile"><div class="v">{{ (dfs.overview.etv | round | int) if dfs.overview.etv is number else 'n/a' }}</div><div class="l">estimated monthly visits (ETV)</div></div>
+    <div class="tile"><div class="v">{{ dfs.backlinks.referring_domains if dfs.backlinks.referring_domains is number else 'n/a' }}</div><div class="l">referring domains</div></div>
+    <div class="tile"><div class="v">{{ dfs.backlinks.backlinks if dfs.backlinks.backlinks is number else 'n/a' }}</div><div class="l">backlinks</div></div>
+    <div class="tile jev"><div class="v">{{ dfs.mentions.total if dfs.mentions.total is number else 'n/a' }}</div><div class="l">mentions in AI answers</div></div>
   </div>
   <div class="grid3">
     <div>{{ chart('positions', 'Ranking keywords by Google position') }}</div>
@@ -180,7 +181,7 @@
   <h3>Top ranking keywords</h3>
   <table>
     <tr><th>Keyword</th><th class="num">Position</th><th class="num">Searches/mo</th><th>Ranking page</th><th class="num">Jev relevance</th></tr>
-    {% for k in dfs.ranked[:12] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ k.position }}</td><td class="num">{{ '{:,}'.format(k.volume) if k.volume is not none else 'n/a' }}</td><td class="url">{{ k.page }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else '–' }}</td></tr>{% endfor %}
+    {% for k in dfs.ranked[:12] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ k.position if k.position is number else 'n/a' }}</td><td class="num">{{ '{:,}'.format(k.volume) if k.volume is number else 'n/a' }}</td><td class="url">{{ k.page }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else 'n/a' }}</td></tr>{% endfor %}
   </table>
   {% if dfs.ranked_total and dfs.ranked_total > 12 %}<p class="caption">Showing 12 of {{ dfs.ranked_total }} ranking keywords; all are in the workbook.</p>{% endif %}
 </section>
@@ -192,7 +193,7 @@
   {% if dfs.opportunities %}
   <table>
     <tr><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th>Intent</th><th class="num">Jev relevance</th><th>Page to own it</th></tr>
-    {% for k in dfs.opportunities[:6] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ '{:,}'.format(k.volume) }}</td><td class="num">{{ k.difficulty if k.difficulty is not none else 'n/a' }}</td><td>{{ k.intent or '–' }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else '–' }}</td><td class="url">{{ k.target }}</td></tr>{% endfor %}
+    {% for k in dfs.opportunities[:6] %}<tr><td>{{ k.keyword }}</td><td class="num">{{ '{:,}'.format(k.volume) if k.volume is number else 'n/a' }}</td><td class="num">{{ k.difficulty if k.difficulty is not none else 'n/a' }}</td><td>{{ k.intent or 'n/a' }}</td><td class="num">{{ '%.2f' % k.relevance if k.relevance is not none else 'n/a' }}</td><td class="url">{{ k.target }}</td></tr>{% endfor %}
   </table>
   {% else %}<p class="muted">No relevant keyword opportunities passed Jev's relevance filter.</p>{% endif %}
   {% if dfs.serps %}
@@ -269,7 +270,7 @@
   {% if invest_pages %}
   <table>
     <tr><th>Important but weak</th><th class="num">Importance</th><th class="num">Quality</th><th>Jev suggests</th></tr>
-    {% for p in invest_pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ '%.2f' % p.importance }}</td><td class="num">{{ '%.2f' % p.quality }}</td><td>{{ (p.action or '–') | replace('_', ' ') }}</td></tr>{% endfor %}
+    {% for p in invest_pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ '%.2f' % p.importance }}</td><td class="num">{{ '%.2f' % p.quality }}</td><td>{{ (p.action or 'n/a') | replace('_', ' ') }}</td></tr>{% endfor %}
   </table>
   {% else %}<p class="muted">No page is both important (0.5 or more) and weak (below 0.5).</p>{% endif %}
 </section>
@@ -287,11 +288,11 @@
     <div>{{ chart('depth', 'Click depth from the homepage') }}</div>
   </div>
   <table class="facts avoid">
-    <tr><td>robots.txt</td><td>{% if site.robots.present %}<span class="ok">found</span>{% else %}<span class="bad">missing</span>{% endif %} · Googlebot {{ 'allowed' if search_bots.Googlebot else 'blocked' }} · Bingbot {{ 'allowed' if search_bots.Bingbot else 'blocked' }}</td></tr>
+    <tr><td>robots.txt</td><td><span class="{{ 'ok' if robots_text == 'found' else 'bad' }}">{{ robots_text }}</span> · Googlebot {{ bot_access.Googlebot }}, Bingbot {{ bot_access.Bingbot }}</td></tr>
     <tr><td>XML sitemap</td><td>{{ site.sitemaps.total_urls }} URLs in {{ site.sitemaps.files | length }} file(s)</td></tr>
-    <tr><td>HTTPS</td><td>{{ 'yes' if site.https else 'no' }} · HTTP redirects to HTTPS: {{ 'yes' if site.probes.http_to_https else 'no' }}</td></tr>
-    <tr><td>Missing page status</td><td>{{ site.probes.not_found_status }}{% if site.probes.not_found_status == 404 %} <span class="ok">correct</span>{% endif %}</td></tr>
-    <tr><td>Rendering</td><td>{{ site.render.mode }}; homepage needed JavaScript rendering: {{ 'yes' if site.render.homepage_rendered else 'no' }}</td></tr>
+    <tr><td>HTTPS</td><td>{{ 'yes' if site.https else 'no' }} · HTTP redirects to HTTPS: {{ probe_text.https }}</td></tr>
+    <tr><td>Missing page status</td><td>{{ probe_text.missing }}{% if site.probes.not_found_status == 404 %} <span class="ok">correct</span>{% endif %}</td></tr>
+    <tr><td>Rendering</td><td>{{ site.render.mode }}; homepage {{ 'was rendered with JavaScript' if site.render.homepage_rendered else 'was read as raw HTML' }}{% if render_note %} · <b>{{ render_note }}</b>{% endif %}</td></tr>
     <tr><td>Crawl limits</td><td>{{ site.limits.max_pages }} pages, depth {{ site.limits.max_depth }}{% if site.limits.hit_page_cap %} · <b>page cap reached: larger sites were sampled</b>{% endif %}</td></tr>
   </table>
   {% elif c == 'onpage' %}
@@ -302,14 +303,14 @@
   {% elif c == 'ai' %}
   <h3>Who may crawl the site (robots.txt, checked for {{ (search_bots | length) + (ai_bots | length) }} user agents)</h3>
   <div class="bots avoid">
-    {% for bot, ok in search_bots.items() %}<span class="bot {{ 'yes' if ok else 'no' }}"><b>{{ '✓' if ok else '✕' }}</b> {{ bot }}<small>search</small></span>{% endfor %}
-    {% for bot, ok in ai_bots.items() %}<span class="bot {{ 'yes' if ok else 'no' }}"><b>{{ '✓' if ok else '✕' }}</b> {{ bot }}<small>AI</small></span>{% endfor %}
-    <span class="bot {{ 'yes' if site.probes.llms_txt else 'na' }}"><b>{{ '✓' if site.probes.llms_txt else '–' }}</b> llms.txt<small>optional</small></span>
+    {% for bot in search_bots %}{% set access = bot_access[bot] %}<span class="bot {{ {'allowed': 'yes', 'blocked': 'no'}.get(access, 'na') }}"><b>{{ {'allowed': '✓', 'blocked': '✕'}.get(access, '?') }}</b> {{ bot }}<small>search</small></span>{% endfor %}
+    {% for bot in ai_bots %}{% set access = bot_access[bot] %}<span class="bot {{ {'allowed': 'yes', 'blocked': 'no'}.get(access, 'na') }}"><b>{{ {'allowed': '✓', 'blocked': '✕'}.get(access, '?') }}</b> {{ bot }}<small>AI</small></span>{% endfor %}
+    <span class="bot {{ 'yes' if site.probes.llms_txt else 'na' }}"><b>{{ '✓' if site.probes.llms_txt else '?' if site.probes.llms_txt is none else '-' }}</b> llms.txt<small>optional</small></span>
   </div>
   {% elif c == 'performance' %}
   {{ chart('lighthouse', 'Lighthouse lab scores for the homepage (one synthetic load each)') }}
   {% if field %}<h3>Core Web Vitals, real Chrome users (75th percentile{% if not home_mobile.field_url %}, whole origin{% endif %})</h3>{{ chart('cwv') }}{% else %}<p class="muted">No Chrome UX Report field data for this site: it has too little traffic to be measured.</p>{% endif %}
-  {% if home_mobile and home_mobile.opportunities %}<h3>Largest lab opportunities (mobile homepage)</h3><table>{% for o in home_mobile.opportunities %}<tr><td>{{ o.title }}</td><td class="num">{{ o.savings_ms }} ms</td></tr>{% endfor %}</table>{% endif %}
+  {% if lab_savings %}<h3>Largest lab opportunities (mobile homepage)</h3><table>{% for title, saving in lab_savings %}<tr><td>{{ title }}</td><td class="num">{{ saving }}</td></tr>{% endfor %}</table>{% endif %}
   {% endif %}
   <h3>Actions</h3>
   {% for a in findings_by_cat[c] %}{{ finding(a) }}{% endfor %}
@@ -322,15 +323,26 @@
   <h2>Page inventory</h2>
   <table>
     <tr><th>Page</th><th class="num">Depth</th><th class="num">Words</th><th class="num">In</th><th>Type (Jev)</th><th>Intent (Jev)</th><th class="num">Import.</th><th>Action (Jev)</th></tr>
-    {% for p in pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ p.depth if p.depth != 99 else '–' }}</td><td class="num">{{ p.words }}</td><td class="num">{{ p.inlinks }}</td><td>{{ (p.page_type or '–') | replace('_', ' ') }}</td><td>{{ p.intent or '–' }}</td><td class="num">{{ '%.2f' % p.importance if p.importance is not none else '–' }}</td><td>{{ {'keep_or_improve': 'keep', 'merge_or_remove': 'merge or remove'}.get(p.action, (p.action or '–') | replace('_', ' ')) }}</td></tr>{% endfor %}
+    {% for p in pages %}<tr><td class="url">{{ p.short }}</td><td class="num">{{ p.depth if p.depth != 99 else 'n/a' }}</td><td class="num">{{ p.words }}</td><td class="num">{{ p.inlinks }}</td><td>{{ (p.page_type or 'n/a') | replace('_', ' ') }}</td><td>{{ p.intent or 'n/a' }}</td><td class="num">{{ '%.2f' % p.importance if p.importance is not none else 'n/a' }}</td><td>{{ {'keep_or_improve': 'keep', 'merge_or_remove': 'merge or remove'}.get(p.action, (p.action or 'n/a') | replace('_', ' ')) }}</td></tr>{% endfor %}
   </table>
 </section>
+{% if not_checked or not_read_lines %}
+<section class="section">
+  <div class="kicker">Appendix</div>
+  <h2>What this audit did not see</h2>
+  {% if not_checked %}<h3>Not checked, or only in part</h3>
+  <table><tr><th>Check</th><th>Why</th></tr>{% for titles, reason in not_checked %}<tr><td>{{ titles }}</td><td>{{ reason }}</td></tr>{% endfor %}</table>{% endif %}
+  {% if not_read_lines %}<h3>Not read</h3>
+  <p>Nothing on these pages was checked, so a missing finding does not mean that they are fine.</p>
+  <ul>{% for line in not_read_lines %}<li class="url">{{ line }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
 <section class="section">
   <div class="kicker">Appendix</div>
   <h2>Method, sources and limits</h2>
   <h3>Formulas</h3>
   <p><b>Area score</b> starts at 100 and subtracts, per finding, a severity amount (critical 25, high 12, medium 6, low 2, info 0) times (0.5 + 0.5 × share of pages affected). Site-wide findings count as full share. Content quality and AI search readiness blend 70% importance-weighted Jev judgments with 30% rules. Performance blends 50% Lighthouse mobile performance with 50% crawl observations.</p>
-  <p><b>Overall score</b> is the weighted mean of scored areas (weights in the scorecard). Unscored areas are left out, never counted as zero. A blocked site is capped at 20; a site without reliable HTTPS at 60.</p>
+  <p><b>Overall score</b> is the weighted mean of scored areas (weights in the scorecard). Unscored areas are left out, never counted as zero. There is no score when no page could be read. A site or homepage closed to search engines is capped at 20; a site without reliable HTTPS at 60.</p>
   <p><b>Impact</b> = severity weight (critical 10, high 6, medium 3, low 1) × (0.6 + 0.4 × reach) × (0.6 + 0.8 × highest Jev importance among affected pages), scaled so the largest is 100. <b>Priority:</b> P1 for critical, or high with impact 40 or more; P2 for impact 30 or more or any high; P3 otherwise. <b>Quick win:</b> impact 35 or more with effort of hours.</p>
   <h3>Jev</h3>
   <p>Model requested {{ ledger.model_requested or 'n/a' }}, returned {{ ledger.model_returned or 'n/a' }}. {{ ledger.requests or 0 }} requests, {{ ledger.input_tokens or 0 }} input tokens, {{ ledger.failed or 0 }} failed, {{ ledger.skipped_budget or 0 }} skipped by the budget cap. Cost ${{ '%.4f' % (ledger.cost_usd or 0) }} at ${{ ledger.usd_per_mtok or 0.042 }} per million input tokens (output is free). Page text sent to Jev is capped at 6,000 characters. Jev answers are model judgments, not measurements; decisive does not mean correct.</p>
@@ -340,7 +352,8 @@
   <ul>
     {% if not_judged %}<li>{{ not_judged | length }} pages were not judged by Jev (request failed or budget cap reached); they carry no Jev findings, which is not the same as passing.</li>{% endif %}
     <li>The crawl covered {{ n_fetched }} URLs{% if site.limits.hit_page_cap %}, stopping at the page cap, so site-wide counts describe a sample{% endif %}. Orphan and depth findings only see links on crawled pages.</li>
-    {% if dfs %}<li>Rankings, keywords and backlinks come from DataForSEO's databases, not from Search Console or analytics. Nothing here measures actual visits or revenue.</li>{% else %}<li>No Search Console, analytics, backlink or keyword data was used (run with --full for DataForSEO). Nothing here measures rankings, traffic or revenue.</li>{% endif %}
+    {% if dfs %}<li>Rankings, keywords and backlinks come from DataForSEO's databases, not from Search Console or analytics. Nothing here measures actual visits or revenue.</li>{% else %}<li>No Search Console, analytics, backlink or keyword data was used ({{ no_dfs }}). Nothing here measures rankings, traffic or revenue.</li>{% endif %}
+    {% if render_note %}<li><b>{{ render_note }}.</b></li>{% endif %}
     <li>PageSpeed lab scores vary between runs. Field data exists only for sites with enough Chrome traffic.</li>
     <li>Rules marked heuristic are editorial conventions, not search engine requirements.</li>
   </ul>

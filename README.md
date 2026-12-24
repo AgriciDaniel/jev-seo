@@ -10,7 +10,7 @@
 
 jev-seo is a **live SEO audit for any website, from one homepage URL**. It crawls the site, checks it against 52 rules tied to Google Search Central, measures Core Web Vitals, and asks [Jev](https://docs.typesafe.ai/primitives), TypeSafe's System One model, typed questions about every page. Code scores and ranks every fix, and you get a designed PDF, an Excel action tracker and a Markdown report, all built from the same data.
 
-It runs as a Claude Code skill (`/jev-seo https://example.com`) or from the command line. The standard mode needs no SEO data subscription and costs about a cent in Jev per site. An optional `--full` mode adds rankings, keywords and backlinks from DataForSEO for about 0.30 USD.
+It runs as a Claude Code skill (`/jev-seo https://example.com`) or from the command line. The standard mode needs no SEO data subscription and costs about a cent in Jev per site. An optional `--full` mode adds rankings, keywords and backlinks from DataForSEO for up to about 0.36 USD.
 
 <p align="left"><img src="docs/assets/preview-summary.jpg" alt="Cover, executive summary and plan of a jev-seo PDF report" width="880"></p>
 
@@ -68,11 +68,13 @@ cd jev-seo
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env                           # add TYPESAFE_API_KEY (optional keys are listed inside)
-bin/jevseo doctor                              # dependencies and keys, never prints values
+bin/jevseo doctor                              # dependencies and keys, never prints values; exit 1 if a required part is missing
 bin/jevseo run https://example.com             # audit and render with an automatic summary
 ```
 
-Optional: `pip install playwright && playwright install chromium` renders pages whose content only appears after JavaScript runs; without it those pages are audited from their raw HTML. `pdftoppm` (poppler) is only used by the Claude Code skill to look at rendered pages.
+`bin/jevseo` uses this `.venv` by itself, so Claude Code and new shells need no activation.
+
+Optional: `pip install playwright && playwright install chromium` renders pages whose content only appears after JavaScript runs; without it those pages are audited from their raw HTML and the report says how many. `pdftoppm` (poppler) is only used by the Claude Code skill to look at rendered pages.
 
 Reports land in `jev-seo-reports/<domain>-<stamp>/`. The offline tests need no keys and spend nothing:
 
@@ -90,6 +92,8 @@ bin/jevseo audit https://example.com --full --reuse-dfs <dir>   # reuse DataForS
 bin/jevseo rescore jev-seo-reports/<dir>                        # rebuild findings and scores offline, no spend
 ```
 
+If a `--full` run stops halfway, the DataForSEO answers it paid for stay in `dataforseo.json` in its output folder, and one line, printed before any error text, shows the command that goes on with `--reuse-dfs`. Only answers that are still missing are paid for. If `run` finishes the audit and only the reports fail, the line shows the `bin/jevseo render` command instead, which costs nothing.
+
 ## What runs where, and what it costs
 
 <p align="left"><img src="docs/assets/pipeline.svg" alt="How a jev-seo audit runs" width="880"></p>
@@ -100,9 +104,9 @@ bin/jevseo rescore jev-seo-reports/<dir>                        # rebuild findin
 | JavaScript rendering for script-only pages | Local headless Chromium (Playwright, optional) | Free |
 | Core Web Vitals and Lighthouse | Google PageSpeed Insights API | Free |
 | Page, site and keyword judgments | TypeSafe Jev API | 0.042 USD per million input tokens; about 0.00015 USD per page |
-| Rankings, keywords, competitors, backlinks, live SERPs, AI mentions (`--full`) | DataForSEO API | Reported per call; about 0.30 USD per site |
+| Rankings, keywords, competitors, backlinks, live SERPs, AI mentions (`--full`) | DataForSEO API | Reported per call; up to about 0.36 USD per site |
 
-Both paid APIs sit behind hard caps (`--jev-budget`, default 0.25 USD; `--dfs-budget`, default 1.00 USD) checked before every request, and every call is in the report's cost ledger. Keys come from the environment or a `.env` file (see [.env.example](.env.example)): `TYPESAFE_API_KEY`, optionally `PAGESPEED_API_KEY` (without it PageSpeed is often rate limited), and for `--full` `DATAFORSEO_USERNAME` and `DATAFORSEO_PASSWORD`. Without the TypeSafe key the audit still runs, marks the Jev sections as not assessed, and labels the score a partial audit.
+Both paid APIs sit behind hard caps (`--jev-budget`, default 0.25 USD; `--dfs-budget`, default 1.00 USD) checked before every request, and every call is in the report's cost ledger. Keys come from the environment or a `.env` file (see [.env.example](.env.example)): `TYPESAFE_API_KEY`, optionally `PAGESPEED_API_KEY` (free; without it PageSpeed often refuses with HTTP 429 because the shared daily quota is used up), and for `--full` `DATAFORSEO_USERNAME` and `DATAFORSEO_PASSWORD`. Without the TypeSafe key the audit still runs, marks the Jev sections as not assessed, and labels the score a partial audit.
 
 ## How far to trust it
 

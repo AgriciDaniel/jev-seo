@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 
 from jevseo import jev
 from jevseo.checks import RULES
@@ -21,10 +21,14 @@ def font_css() -> str:
     return "".join(f"@font-face {{ font-family: '{fam}'; font-weight: {w}; src: url('{(FONTS / f).as_uri()}'); }}\n" for fam, w, f in FACES if (FONTS / f).is_file())
 
 
+def stylesheet() -> str:
+    return font_css() + (TEMPLATES / "report.css").read_text(encoding="utf-8")
+
+
 def context(vm: dict) -> dict:
     d = vm["d"]
     return vm | {
-        "css": font_css() + (TEMPLATES / "report.css").read_text(),
+        "css": stylesheet(),
         "date": datetime.fromisoformat(d["run"]["finished_at"]).strftime("%d %B %Y"),
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "rule_count": len(RULES),
@@ -36,15 +40,19 @@ def context(vm: dict) -> dict:
     }
 
 
-def render_html(vm: dict) -> str:
+def template() -> Template:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
-    return env.get_template("report.html.j2").render(**context(vm))
+    return env.get_template("report.html.j2")
+
+
+def render_html(vm: dict) -> str:
+    return template().render(**context(vm))
 
 
 def write_pdf(vm: dict, path: Path) -> Path:
     from weasyprint import HTML
 
     html = render_html(vm)
-    path.with_suffix(".html").write_text(html)
+    path.with_suffix(".html").write_text(html, encoding="utf-8")
     HTML(string=html, base_url=str(path.parent)).write_pdf(path)
     return path

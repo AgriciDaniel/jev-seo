@@ -11,8 +11,10 @@ from pathlib import Path
 from statistics import mean
 from urllib.parse import urlparse
 
+from jevseo import checks
 from jevseo.report import charts
 
+ACTIONS_NOTE = "Impact is relative to this site: its top action is always 100. JEV- is only the tool's name in an ID; the By column says whether a rule, Jev or DataForSEO found it."
 PRIORITY_TEXT = {"P1": "Fix first", "P2": "Plan next", "P3": "When convenient"}
 EFFORT_TEXT = {1: "Hours", 2: "About a day", 3: "Several days", 4: "A project"}
 JEV_COLUMNS = [("helpfulness", "helpful"), ("specificity", "specific"), ("trust", "trust"), ("citable", "citable"), ("answer_first", "answer 1st"), ("title_fit", "title"), ("meta_fit", "meta"), ("clear_next_step", "next step")]
@@ -32,7 +34,7 @@ def load_narrative(folder: Path, data: dict) -> dict:
     path = folder / "narrative.json"
     ids = {a["action_id"] for a in data["actions"]}
     if path.is_file():
-        n = json.loads(path.read_text())
+        n = json.loads(path.read_text(encoding="utf-8"))
         missing = NARRATIVE_KEYS - set(n)
         if missing:
             raise SystemExit(f"narrative.json is missing {sorted(missing)}")
@@ -86,6 +88,8 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
 
     # Only citable facts count; per-page probabilities are too numerous to prove anything.
     sc = data["scores"]
+    walk(sc.get("partial"))
+    walk([reason for _, reason in checks.not_checked_lines(data["site"] | {"pages": data["pages"]}, data["findings"])])
     walk([sc["overall"], list(sc["categories"].values()), sc["weights"]])
     walk([[a["impact"], a["count"], a["evidence"], a["title"]] for a in data["actions"]])
     for a in (data["jev"].get("site") or {}).values():
@@ -93,6 +97,8 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
     walk({k: v for k, v in (data["jev"].get("ledger") or {}).items() if k != "errors"})
     for r in (data.get("performance") or {}).get("runs", []):
         walk([r.get("scores"), [m["p75"] for f in (r.get("field_url"), r.get("field_origin")) if f for m in f["metrics"].values()]])
+        walk([o.get("savings") or o.get("savings_ms") for o in r.get("opportunities") or []])
+    walk([len(checks.not_read(data["site"] | {"pages": data["pages"]})), data["site"]["limits"].get("not_opened")])
     walk([[p.get("word_count"), p.get("inlinks"), p.get("depth")] for p in data["pages"]])
     walk([data["site"]["sitemaps"]["total_urls"], data["site"]["requests"], len(data["site"]["robots"]["ai_bots"]), data["site"]["probes"]["not_found_status"], data["site"]["probes"]["host_variant"]["status"]])
     home = next((p for p in data["pages"] if p.get("url") == data["site"]["final_url"]), {})
@@ -105,7 +111,7 @@ def unverified_numbers(text: str, data: dict) -> list[str]:
     for a in (data["jev"].get("keywords") or {}).values():
         if a:
             walk([a["relevance"]["value"], a["relevance"].get("confidence")])
-    known.update({float(len(data["actions"])), float(len(data["pages"])), float(sum(1 for p in data["pages"] if p.get("kind") == "page" and p.get("status") == 200))})
+    known.update({float(len(data["actions"])), float(len(data["pages"])), float(len(checks.html_pages(data)))})
     loose = set()
     for k in known:
         for scale in (1, 100, 0.001):
@@ -136,8 +142,24 @@ def auto_narrative(d: dict) -> dict:
     p1 = [a for a in acts if a["priority"] == "P1"]
     quick = [a for a in acts if a["quick_win"]]
     names = s["category_names"]
-    summary = (
-        f"{d['site']['domain']} scores {s['overall']} out of 100 (grade {s['grade']}) across {len(cats)} scored areas. "
+    if s["overall"] is None:
+        way_in = "Allow this audit to read the site, for example in the firewall or bot protection, and run it again."
+        if s["unread"].startswith("robots.txt"):
+            closed = not all(d["site"]["robots"]["search_bots"].values())
+            way_in = ("robots.txt closes the site to search engines as well. If it should be found, remove the rule" if closed else "robots.txt closes the site to this audit. Allow it there") + " and run the audit again."
+        return {
+            "executive_summary": [f"{d['site']['domain']} has no score: {s['unread']}. Nothing on the site was assessed, so this report lists only what the attempt itself showed."],
+            "strengths": ["Not assessed."],
+            "risks": [f"{a['action_id']}: {a['title']} ({a['evidence']})" for a in acts[:4]],
+            "plan": [{"horizon": "First", "items": [way_in]}],
+            "author": "Automatic summary (no lead-agent narrative was written)",
+            "automatic": True,
+        }
+    from jevseo.score import grade_text
+
+    lead = f"No grade: {'; '.join(checks.unread_pages(d['site'] | {'pages': d['pages']})[0])}. " if s["grade"] == "incomplete" else ""
+    summary = lead + (
+        f"{d['site']['domain']} scores {s['overall']} out of 100 (grade {grade_text(s)}) across {len(cats)} scored areas. "
         f"The strongest areas are {', '.join(lower(names[c]) for c in best)}; the weakest are {', '.join(lower(names[c]) for c in worst)}. "
         f"The audit produced {len(acts)} actions, {len(p1)} of them marked fix first and {len(quick)} quick wins."
     )
@@ -155,10 +177,22 @@ def auto_narrative(d: dict) -> dict:
     }
 
 
+def probe_text(probes: dict) -> dict[str, str]:
+    """The site probes in words. None means the check could not be made, which is not "no"."""
+    status, hv = probes["not_found_status"], probes["host_variant"]
+    return {
+        "alternate": f"{hv['host']} -> " + ("not checked" if checks.alternate_host_unknown(probes) else "no public address" if not hv.get("exists", True)
+                                            else f"status {hv['status'] or 'n/a'}, redirects to preferred: {hv['redirects_to_canonical_host']}"),
+        "https": "not checked" if probes["http_to_https"] is None else "yes" if probes["http_to_https"] else "no",
+        "missing": "not checked" if status is None else str(status),
+        "llms_txt": "not checked" if probes["llms_txt"] is None else "present" if probes["llms_txt"] else "not found",
+    }
+
+
 def view_model(d: dict, folder: Path) -> dict:
     site = d["site"]
     domain = site["domain"]
-    pages = [p for p in d["pages"] if p.get("kind") == "page" and p.get("status") == 200 and "word_count" in p]
+    pages = checks.html_pages(d)
     jp = d["jev"].get("pages") or {}
     acts = d["actions"]
     for a in acts:
@@ -219,7 +253,7 @@ def view_model(d: dict, folder: Path) -> dict:
     edges = sorted({(p["url"], l["url"]) for p in pages for l in p.get("links_internal", []) if l["url"] in urls})
     charts.site_map(cs, nodes, edges, site["final_url"])
     discovered = set(site["sitemaps"]["urls"]) | {l["url"] for p in d["pages"] for l in p.get("links_internal", [])} | {p["url"] for p in d["pages"]}
-    indexable_n = sum(1 for p in pages if "noindex" not in f"{p.get('meta_robots') or ''} {p.get('x_robots') or ''}" and (not p.get("canonical") or p["canonical"] == p["url"]))
+    indexable_n = sum(1 for p in pages if checks.indexable(p))
     charts.funnel(cs, [("URLs discovered", len(discovered)), ("URLs crawled", len(d["pages"])), ("HTML pages (200)", len(pages)), ("Indexable", indexable_n), ("Judged by Jev", sum(1 for a in jp.values() if a))])
     invest = [{"label": short(u, domain), "importance": a["importance"]["value"], "quality": mean([a[k]["value"] for k in ("helpfulness", "specificity", "trust") if k in a])} for u, a in jp.items() if a]
     charts.invest_matrix(cs, invest)
@@ -290,8 +324,24 @@ def view_model(d: dict, folder: Path) -> dict:
             site_cards.append(card)
 
     robots = site["robots"]
+    from jevseo.checks import good_to_know, unrendered_note
+    from jevseo.psi import savings_text
+    from jevseo.score import grade_text, no_dataforseo_reason
+
     return {
         "d": d,
+        "no_dfs": no_dataforseo_reason(d.get("dataforseo")),
+        "robots_text": checks.robots_state(robots),
+        "bot_access": checks.robots_access(robots),
+        "actions_note": ACTIONS_NOTE,
+        "grade_text": grade_text(s),
+        "good_to_know": good_to_know(d["findings"]),
+        "not_checked": checks.not_checked_lines(site | {"pages": d["pages"]}, d["findings"]),
+        "not_read": checks.not_read(site | {"pages": d["pages"]}),
+        "not_read_lines": checks.not_read_lines(site | {"pages": d["pages"]}),
+        "not_opened": checks.not_opened_note(site),
+        "probe_text": probe_text(site["probes"]),
+        "render_note": unrendered_note(site.get("render") or {}),
         "domain": domain,
         "site": site,
         "scores": s,
@@ -322,6 +372,7 @@ def view_model(d: dict, folder: Path) -> dict:
         "perf_errors": [r for r in perf.get("runs", []) if "error" in r],
         "field": field,
         "home_mobile": home_mobile,
+        "lab_savings": [(o["title"], savings_text(o)) for o in (home_mobile or {}).get("opportunities") or []],
         "ai_bots": robots["ai_bots"],
         "search_bots": robots["search_bots"],
         "findings_by_cat": {c: [a for a in acts if a["category"] == c] for c in s["category_names"]},
@@ -334,7 +385,7 @@ def view_model(d: dict, folder: Path) -> dict:
 
 
 def build(folder: Path, formats: list[str], log=print) -> dict:
-    data = json.loads((folder / "audit.json").read_text())
+    data = json.loads((folder / "audit.json").read_text(encoding="utf-8"))
     log("building charts")
     vm = view_model(data, folder)
     written = {}
