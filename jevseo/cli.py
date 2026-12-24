@@ -321,34 +321,53 @@ def output_problem(out: Path, formats: list[str]) -> str | None:
 
 def report_problem(formats: list[str]) -> str | None:
     """Why these reports cannot be made here. Asked before the crawl and before anything is paid.
-    It loads the modules and the template that the report uses, because an installed package can still be broken.
-    The PDF check writes a small one, because WeasyPrint can be installed and still miss a system library."""
+    It makes a small one of each part with the same code and files as the report (a chart, a workbook with that chart,
+    a page with the real style sheet), because a package can be installed and still fail when it writes."""
     unknown = [f for f in formats if f not in FORMATS]
     if unknown:
         return f"Unknown format {', '.join(repr(f) for f in unknown)}. Use a comma-separated list of {', '.join(FORMATS)}, without spaces."
+    need = "temporary files"
     try:
-        need = "the charts (matplotlib)"
-        import matplotlib  # noqa: F401
-        import jevseo.report  # noqa: F401
-        if "md" in formats:
-            need = "the Markdown report"
-            import jevseo.report.md  # noqa: F401
-        if "xlsx" in formats:
-            need = "the workbook (openpyxl)"
-            import openpyxl  # noqa: F401
-            import jevseo.report.xlsx  # noqa: F401
-        if "pdf" in formats:
-            need = "the report template (jinja2)"
-            from jevseo.report.pdf import template
+        with tempfile.TemporaryDirectory() as tmp:
+            need = "the charts (matplotlib)"
+            import matplotlib  # noqa: F401
+            from jevseo.report import charts
 
-            template()
-            need = "the PDF (WeasyPrint)"
-            from weasyprint import HTML
+            cs = charts.ChartSet(Path(tmp))
+            charts.gauge(cs, 50, "test")
+            if "md" in formats:
+                need = "the Markdown report"
+                import jevseo.report.md  # noqa: F401
+            if "xlsx" in formats:
+                need = "the workbook (openpyxl)"
+                from openpyxl import Workbook
+                from openpyxl.drawing.image import Image
+                import jevseo.report.xlsx  # noqa: F401
 
-            HTML(string="<p>test</p>").write_pdf()
+                wb = Workbook()
+                wb.active.add_image(Image(str(cs.png["gauge"])), "A1")
+                wb.save(Path(tmp) / "test.xlsx")
+            if "pdf" in formats:
+                need = "the report template (jinja2)"
+                from jevseo.report.pdf import stylesheet, template
+
+                template()
+                need = "the report design (jevseo/templates/report.css)"
+                css = stylesheet()
+                need = "the PDF (WeasyPrint)"
+                from weasyprint import HTML
+
+                HTML(string=f"<style>{css}</style><p>test</p>{cs.svg['gauge']}").write_pdf()
     except Exception as err:  # noqa: BLE001  whatever stops it here would stop the report after the money is spent
         reason = f"{type(err).__name__}: {(str(err).splitlines() or [''])[0][:200]}"
-        fix = "Install the Pango system library (see the README) or leave the PDF out with --formats xlsx,md." if "PDF" in need else install_hint([need])
+        if "PDF" in need:
+            fix = "Install the Pango system library (see the README) or leave the PDF out with --formats xlsx,md."
+        elif "report.css" in need:
+            fix = "This copy of jev-seo is incomplete. Get the file again, or leave the PDF out with --formats xlsx,md."
+        elif need == "temporary files":
+            fix = "Set TMPDIR to a folder that can be written to."
+        else:
+            fix = install_hint([need])
         return f"This machine cannot make {need}: {reason}.\n{fix}"
     return None
 

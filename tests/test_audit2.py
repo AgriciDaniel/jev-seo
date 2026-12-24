@@ -1,6 +1,7 @@
 """Regression tests for the bugs found in the December 2026 audit. Offline: no network, no spend."""
 from __future__ import annotations
 
+import gc
 import io
 import json
 import os
@@ -182,6 +183,59 @@ class ReportNeedsTests(unittest.TestCase):
                 called, message, _ = self.command("run", "--formats", formats)
                 self.assertEqual(called, [])
                 self.assertIn("pdf, xlsx, md", message)
+
+    def test_a_missing_chart_backend_stops_every_format(self):
+        """matplotlib loads the module that writes SVG only when the first chart is saved, and every report has charts."""
+        from matplotlib import backend_bases
+        from jevseo.report import charts
+
+        self.addCleanup(charts.plt.close, "all")
+        svg = "matplotlib.backends.backend_svg"
+        for formats in ("md", "xlsx", "pdf"):
+            with self.subTest(formats), mock.patch.dict(backend_bases._default_backends, {"svg": svg}), mock.patch.dict(sys.modules, {svg: None}):
+                called, message, _ = self.command("run", "--formats", formats)
+                self.assertEqual(called, [])
+                self.assertIn("the charts (matplotlib)", message)
+                self.assertIn("backend_svg", message)
+
+    def test_a_missing_style_sheet_stops_the_pdf_only(self):
+        from jevseo.report import pdf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(pdf.TEMPLATES / "report.html.j2", tmp)
+            with mock.patch.object(pdf, "TEMPLATES", Path(tmp)):
+                called, message, _ = self.command("run", "--formats", "pdf")
+                others, _, _ = self.command("run", "--formats", "xlsx,md")
+        self.assertEqual(called, [])
+        self.assertIn("report.css", message)
+        self.assertNotIn("pip install", message)
+        self.assertEqual(others, ["crawl", "DataForSEO", "Jev", "report"])
+
+    def test_the_pdf_check_uses_the_real_style_sheet(self):
+        import weasyprint
+        from jevseo.report import pdf
+
+        with mock.patch.object(weasyprint, "HTML", wraps=weasyprint.HTML) as made:
+            self.assertIsNone(cli.report_problem(["pdf"]))
+        page = made.call_args.kwargs["string"]
+        self.assertIn((pdf.TEMPLATES / "report.css").read_text(encoding="utf-8"), page)
+        self.assertIn("<svg", page)
+
+    def test_a_workbook_that_cannot_be_saved_stops_the_workbook_only(self):
+        import openpyxl
+
+        with mock.patch.object(openpyxl.Workbook, "save", side_effect=RuntimeError("no writer")):
+            called, message, _ = self.command("run", "--formats", "xlsx")
+            others, _, _ = self.command("run", "--formats", "pdf,md")
+        self.assertEqual(called, [])
+        self.assertIn("the workbook (openpyxl): RuntimeError: no writer", message)
+        self.assertEqual(others, ["crawl", "DataForSEO", "Jev", "report"])
+
+    def test_the_check_leaves_no_file_behind(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, "tempdir", tmp):
+            self.assertIsNone(cli.report_problem(cli.FORMATS))
+            gc.collect()  # WeasyPrint removes its folder of fonts together with the finished page
+            self.assertEqual(os.listdir(tmp), [])
 
     def test_audit_warns_first_and_goes_on_because_its_data_is_kept(self):
         called, message, log = self.command("audit", broken=("weasyprint", self.PANGO))

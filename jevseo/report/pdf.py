@@ -21,10 +21,14 @@ def font_css() -> str:
     return "".join(f"@font-face {{ font-family: '{fam}'; font-weight: {w}; src: url('{(FONTS / f).as_uri()}'); }}\n" for fam, w, f in FACES if (FONTS / f).is_file())
 
 
+def stylesheet() -> str:
+    return font_css() + (TEMPLATES / "report.css").read_text(encoding="utf-8")
+
+
 def context(vm: dict) -> dict:
     d = vm["d"]
     return vm | {
-        "css": font_css() + (TEMPLATES / "report.css").read_text(encoding="utf-8"),
+        "css": stylesheet(),
         "date": datetime.fromisoformat(d["run"]["finished_at"]).strftime("%d %B %Y"),
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "rule_count": len(RULES),
