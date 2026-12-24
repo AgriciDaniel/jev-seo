@@ -1046,7 +1046,9 @@ class DataForSEORequestTests(unittest.TestCase):
             with self.subTest(title), mock.patch.object(self, "answer", lambda path, task: {} if "ranked_keywords" in path else whole(path, task)):
                 out, sent = self.collect(title=title)
                 self.assertEqual(out["seeds"], seeds)
-                self.assertEqual([task.get("keyword") or task["keywords"] for path, task in sent if "keyword_" in path], ["Plumbers", ["Plumbers"]] if seeds else [])
+                asked = {path.split("/")[-2]: task.get("keyword") or task["keywords"] for path, task in sent if "keyword_" in path}  # sent side by side, in any order
+                self.assertEqual(asked, {"keyword_suggestions": "Plumbers", "keyword_ideas": ["Plumbers"]} if seeds else {})
+                self.assertEqual(sum("keyword_" in path for path, _ in sent), len(asked), "each is asked once")
 
     def test_a_competitor_without_a_domain_is_dropped(self):
         whole = self.answer
