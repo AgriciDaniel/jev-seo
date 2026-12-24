@@ -113,7 +113,10 @@ Use it when the user asks for the full version, rankings, keywords,
 competitors or backlinks; tell them the expected cost first. Default the
 market to the United States (`--location-code 2840 --language en`) unless
 the user names another. To iterate without paying again, reuse collected
-data: `--full --reuse-dfs <earlier-audit-dir>`. Volumes, difficulty and
+data: `--full --reuse-dfs <earlier-audit-dir>`. When a full run stops
+early, it prints one line with the command that goes on from the saved data
+(`dataforseo.json`); use that command instead of starting again. If the line
+says "pay only for the missing part", tell the user first. Volumes, difficulty and
 ETV are DataForSEO estimates; say so.
 
 `bin/jevseo rescore <dir>` rebuilds findings, scores and the digest from a
@@ -140,7 +143,7 @@ written narrative.
 | `--full` | off | Add DataForSEO (paid per call, up to about 0.36 USD a site). |
 | `--dfs-budget` | 1.00 | Hard DataForSEO spend cap in USD. |
 | `--location-code`, `--language` | 2840, en | DataForSEO market. |
-| `--reuse-dfs` | none | Reuse DataForSEO data from an earlier audit folder of the same site. |
+| `--reuse-dfs` | none | Reuse DataForSEO data from an earlier audit folder of the same site. If that run stopped while collecting, only the missing part is paid. |
 | `--formats` | pdf,xlsx,md | For `render` and `run`. |
 
 ## What the report contains

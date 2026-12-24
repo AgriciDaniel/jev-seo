@@ -13,6 +13,8 @@ import json
 import math
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import time
@@ -21,6 +23,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from jevseo import VERSION
+
+PAID = "dataforseo.json"  # paid DataForSEO data of a run whose audit.json is not written yet
 
 STAGES = ["Crawl", "Rule checks", "DataForSEO", "Jev judgments", "PageSpeed", "Scoring", "Render"]
 T0 = time.monotonic()
@@ -42,6 +46,83 @@ def default_out(url: str) -> Path:
     return Path.cwd() / "jev-seo-reports" / f"{re.sub(r'[^a-z0-9.-]', '-', host)}-{stamp}"
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """All or nothing: the file appears under its name only when it is complete."""
+    trial = path.with_name(path.name + ".tmp")
+    try:
+        with open(trial, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(trial, path)
+    except BaseException:
+        trial.unlink(missing_ok=True)
+        raise
+
+
+def save_paid(args, out: Path, domain: str, data: dict, answers: list | None = None) -> None:
+    """Keep the DataForSEO data in the output folder until audit.json holds it. The parts --reuse-dfs reads are the same as in audit.json.
+    `answers` are the raw answers so far, given while the collection is still running."""
+    path = out.absolute() / PAID
+    record = {
+        "schema_version": "1.0",
+        "tool": {"name": "jev-seo", "version": VERSION},
+        "run": {"finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds")},
+        "site": {"domain": domain},
+        "partial": answers is not None,
+        "dataforseo": data,
+    } | ({} if answers is None else {"answers": answers})
+    try:
+        write_atomic(path, json.dumps(record, indent=1, default=str))
+    except OSError as err:
+        log(f"WARNING the paid DataForSEO data could not be saved in {path}: {type(err).__name__}: {err.strerror or err}")
+        return
+    if answers is None:
+        args.kept = f"The DataForSEO data is paid for and saved in {path}. To go on without paying for it again:", path.parent
+    else:
+        args.kept = f"The DataForSEO data that is paid for so far ({len(answers)} answers) is saved in {path}. To go on and pay only for the missing part:", path.parent
+
+
+def earlier_data(args) -> dict:
+    """What --reuse-dfs points to: the saved data of a run that died, or else a finished audit. Read before the crawl."""
+    folder = Path(args.reuse_dfs)
+    path = folder / PAID if (folder / PAID).exists() else folder / "audit.json"
+    stop = "Nothing was crawled or paid."
+    try:
+        prev = json.loads(path.read_text(encoding="utf-8"))
+        prev["site"]["domain"], prev["run"]["finished_at"]
+        if not prev.get("partial"):
+            return prev
+        saved, _ = prev["dataforseo"], prev["answers"]
+        market = (saved["location_code"], saved["language_code"])
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise SystemExit(f"--reuse-dfs: cannot use {path}: {type(err).__name__}: {err}\n{stop}") from None
+    if market != (args.location_code, args.language):
+        raise SystemExit(f"--reuse-dfs: {path} is partial and was collected for location {market[0]}, language {market[1]}. Use --location-code {market[0]} --language {market[1]} to complete it.\n{stop}")
+    from jevseo.dfs import DataForSEO
+
+    if not DataForSEO(0).available:
+        raise SystemExit(f"--reuse-dfs: {path} is partial, and the missing part needs DATAFORSEO_USERNAME and DATAFORSEO_PASSWORD.\n{stop}")
+    return prev
+
+
+def command_again(words: list[str], folder: Path) -> str:
+    """The command that was typed, with --reuse-dfs pointing to this folder."""
+    from jevseo.env import REPO
+
+    kept, skip = [], False
+    for word in words:
+        name = word.split("=", 1)[0]
+        is_reuse = len(name) > 4 and "--reuse-dfs".startswith(name)  # argparse takes short forms from --reu on
+        if not skip and not is_reuse:
+            kept.append(word)
+        skip = is_reuse and "=" not in word
+    words = kept + ["--reuse-dfs", str(folder)]
+    launcher = REPO / "bin" / "jevseo"
+    words = ([str(launcher)] if launcher.exists() and os.name != "nt" else [sys.executable, "-m", "jevseo"]) + words
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+
+
 def audit(args) -> Path:
     from jevseo import checks, crawl, dfs as dfs_mod, jev, psi, score
 
@@ -49,9 +130,12 @@ def audit(args) -> Path:
     if problem:
         log(f"WARNING {problem} The audit goes on, because its data is kept and can be rendered later without a new crawl or cost.")
     out = Path(args.out) if args.out else default_out(args.url)
-    problem = output_problem(out, [] if args.func is audit else args.formats.split(","))
+    problem = output_problem(out, [] if args.func is audit else args.formats.split(","), args.full)
     if problem:
         raise SystemExit(f"{problem}\nNothing was crawled or paid.")
+    earlier = earlier_data(args) if args.full and args.reuse_dfs is not None else None
+    if args.full and (out / PAID).exists() and not (earlier and (Path(args.reuse_dfs) / PAID).resolve() == (out / PAID).resolve()):
+        raise SystemExit(f"{out / PAID} holds paid DataForSEO data that no finished audit has used yet. Add --reuse-dfs {shlex.quote(str(out))} to use it, or move the file away to pay for new data.\nNothing was crawled or paid.")
     started = datetime.now(timezone.utc)
     timings = {}
 
@@ -73,15 +157,20 @@ def audit(args) -> Path:
     dfs = None
     stage(3, f"location {args.location_code}, language {args.language}, budget ${args.dfs_budget:.2f}" if args.full else "skipped (add --full for rankings, keywords and backlinks)")
     t = time.monotonic()
-    if args.full and args.reuse_dfs is not None:
-        prev = json.loads((Path(args.reuse_dfs) / "audit.json").read_text(encoding="utf-8"))
-        if prev["site"]["domain"] != site["domain"] or not prev.get("dataforseo"):
-            raise SystemExit(f"--reuse-dfs: {args.reuse_dfs} holds no DataForSEO data for {site['domain']}")
-        dfs = prev["dataforseo"] | {"reused_from": prev["run"]["finished_at"]}
-        log(f"reusing DataForSEO data collected {prev['run']['finished_at']} (no new spend)")
+    if earlier and (earlier["site"]["domain"] != site["domain"] or not earlier.get("dataforseo")):
+        raise SystemExit(f"--reuse-dfs: {args.reuse_dfs} holds no DataForSEO data for {site['domain']}")
+    if earlier and not earlier.get("partial"):
+        dfs = earlier["dataforseo"] | {"reused_from": earlier["run"]["finished_at"]}
+        log(f"reusing DataForSEO data collected {earlier['run']['finished_at']} (no new spend)")
     elif args.full:
+        if earlier:
+            log(f"The saved DataForSEO data is partial: {len(earlier['answers'])} paid answers are reused and only the missing requests are paid. The cap of ${args.dfs_budget:.2f} covers both.")
         home = next((p for p in pages if p["url"] == site["final_url"]), {})
-        dfs = dfs_mod.collect(site["domain"], home, args.location_code, args.language, args.dfs_budget, log=log)
+        market = {"available": True, "location_code": args.location_code, "language_code": args.language}
+        dfs = dfs_mod.collect(site["domain"], home, args.location_code, args.language, args.dfs_budget, log=log, earlier=earlier,
+                              save=lambda ledger, answers: save_paid(args, out, site["domain"], market | {"ledger": ledger}, answers))
+        if dfs.get("available"):
+            save_paid(args, out, site["domain"], dfs)
     timings["dataforseo"] = round(time.monotonic() - t, 1)
 
     stage(4, "skipped (--no-jev)" if args.no_jev else f"{min(len(pages), args.jev_pages)} pages, budget ${args.jev_budget:.2f}")
@@ -112,7 +201,7 @@ def audit(args) -> Path:
             "started_at": started.isoformat(timespec="seconds"),
             "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "timings_s": timings,
-            "options": {k: v for k, v in vars(args).items() if k not in ("func", "out")},
+            "options": {k: v for k, v in vars(args).items() if k not in ("func", "out", "kept")},
         },
         "site": {k: v for k, v in site.items() if k != "pages"},
         "pages": site["pages"],
@@ -125,6 +214,10 @@ def audit(args) -> Path:
         "actions": acts,
     }
     (out / "audit.json").write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
+    if dfs and dfs.get("available"):  # audit.json is the complete record now, a second copy could only become outdated
+        if args.kept:
+            args.kept = f"The audit with the paid DataForSEO data is saved in {out.absolute() / 'audit.json'}. To run again without paying for that data:", out.absolute()
+        (out / PAID).unlink(missing_ok=True)
     (out / "digest.md").write_text(digest(data), encoding="utf-8")
     log(f"audit written: {out / 'audit.json'}")
     log(f"{score_text(scores)}, {len(acts)} actions, Jev ${judged.get('ledger', {}).get('cost_usd', 0):.4f}" + (f", DataForSEO ${dfs['ledger']['cost_usd']:.4f}" if dfs else ""))
@@ -290,10 +383,10 @@ def render(args) -> None:
 FORMATS = ["pdf", "xlsx", "md"]
 
 
-def output_problem(out: Path, formats: list[str]) -> str | None:
+def output_problem(out: Path, formats: list[str], full: bool = False) -> str | None:
     """Why the results cannot be written to this folder. Asked before the crawl and before anything is paid.
     Creates the folder. Files of an earlier run are opened for writing and stay as they are, and the trial file has no name or is removed at once."""
-    names = ["audit.json", "digest.md"]
+    names = ["audit.json", "digest.md"] + ([PAID] if full else [])
     if formats:
         names += [f"report.{f}" for f in formats] + (["report.html"] if "pdf" in formats else [])
     path = out
@@ -467,7 +560,7 @@ def main(argv=None) -> None:
         p.add_argument("--location-code", type=int, default=2840, help="DataForSEO location code (2840 = United States)")
         p.add_argument("--language", default="en", help="DataForSEO language code")
         p.add_argument("--dfs-budget", type=usd, default=1.0, help="hard DataForSEO spend cap in USD")
-        p.add_argument("--reuse-dfs", type=reuse_folder, metavar="DIR", help="with --full: reuse DataForSEO data from an earlier audit folder of the same site (no new spend)")
+        p.add_argument("--reuse-dfs", type=reuse_folder, metavar="DIR", help="with --full: reuse DataForSEO data from an earlier audit folder of the same site (no new spend; if that run was stopped while collecting, only the missing part is paid)")
 
     p = sub.add_parser("audit")
     audit_opts(p)
@@ -488,4 +581,11 @@ def main(argv=None) -> None:
     args = ap.parse_args(argv)
     if args.func is not doctor:
         require_packages()
-    args.func(args)
+    args.kept = None  # set as soon as paid data is saved
+    try:
+        args.func(args)
+    except BaseException:  # Ctrl+C too; the error itself goes on unchanged
+        if args.kept:
+            what, folder = args.kept
+            log(f"{what} {command_again(sys.argv[1:] if argv is None else argv, folder)}")
+        raise

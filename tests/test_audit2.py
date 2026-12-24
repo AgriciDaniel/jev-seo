@@ -349,6 +349,219 @@ class BeforeTheSpendTests(unittest.TestCase):
         self.assertEqual((state(), len(before)), (before, 3))
 
 
+class PaidDataTests(unittest.TestCase):
+    """DataForSEO is paid for in stage 3 and audit.json is written in stage 6. Whatever happens in between, nothing is paid for twice."""
+
+    OFF = ("--no-jev", "--no-psi")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.out = self.tmp / "my out"
+
+    def names(self):
+        return sorted(p.name for p in self.out.iterdir())
+
+    def saved(self, name=cli.PAID):
+        return json.loads((self.out / name).read_text(encoding="utf-8"))
+
+    def audit(self, *argv, command="audit", before=None, keys="x"):
+        """The real command with the real collect(). Only the crawl and the HTTP call are replaced.
+        `before(path)` runs before a request is answered. Returns what stopped the command, the log, the paid requests and the number of crawls."""
+        sent, crawled, answers = [], [], DataForSEORequestTests()
+
+        def paid(url, json, **kw):
+            path = url.removeprefix(dfs.BASE)
+            sent.append(dfs.request_key(path, json[0]))
+            if before:
+                before(path)
+            return mock.Mock(status_code=200, json=lambda: {"cost": 0.01, "tasks": [{"status_code": 20000, "result": [answers.answer(path, json[0])]}]})
+
+        err, stop = io.StringIO(), None
+        with mock.patch.object(crawl, "crawl", lambda *a, **k: crawled.append(1) or base.crawl_fixture()), mock.patch.object(dfs, "secret", lambda name: keys), \
+                mock.patch.object(dfs.requests, "post", paid), redirect_stderr(err):
+            try:
+                cli.main([command, "https://example.org", "--full", "--out", str(self.out), *argv])
+            except BaseException as error:  # noqa: BLE001  Ctrl+C and SystemExit too
+                stop = error
+        return stop, err.getvalue(), sent, len(crawled)
+
+    def the_line(self, log):
+        lines = [line for line in log.splitlines() if "--reuse-dfs" in line]
+        self.assertEqual(len(lines), 1, log)
+        return lines[0]
+
+    def died(self, what, error):
+        """A stage after the collection dies. The data is there, the user is told, and the audit goes on from it for free."""
+        with mock.patch.object(*what, side_effect=error):
+            stop, log, sent, _ = self.audit()
+        self.assertIs(stop, error, "the error itself goes on unchanged")
+        self.assertEqual((len(sent), self.names()), (17, [cli.PAID]))
+        data = self.saved()
+        self.assertEqual((data["partial"], data["site"]["domain"], data["dataforseo"]["ranked"][0]["keyword"], data["dataforseo"]["ledger"]["requests"]), (False, "example.org", "organic one", 17))
+        self.assertIn(f"paid for and saved in {self.out / cli.PAID}. To go on without paying for it again: ", self.the_line(log))
+        self.assertTrue(self.the_line(log).endswith(cli.command_again(["audit", "https://example.org", "--full", "--out", str(self.out)], self.out)))
+        stop, log, sent, _ = self.audit(*self.OFF, "--reuse-dfs", str(self.out), keys=None)
+        self.assertEqual((stop, sent, self.names()), (None, [], ["audit.json", "digest.md"]))
+        self.assertEqual(self.saved("audit.json")["dataforseo"], data["dataforseo"] | {"reused_from": data["run"]["finished_at"]})
+
+    def test_ctrl_c_in_the_ai_stage(self):
+        self.died((jev, "judge"), KeyboardInterrupt())
+
+    def test_the_ai_stage_breaks(self):
+        self.died((jev, "judge"), TypeError("odd answer"))
+
+    def test_pagespeed_breaks(self):
+        with mock.patch.object(jev, "judge", return_value=NO_JEV):
+            self.died((psi, "run"), ValueError("odd answer"))
+
+    def test_the_score_breaks(self):
+        with mock.patch.object(jev, "judge", return_value=NO_JEV), mock.patch.object(psi, "run", return_value=None):
+            self.died((score, "score"), KeyError("x"))
+
+    def stopped_after_three(self):
+        """Ctrl+C while the fourth request has no answer yet."""
+        def before(path):
+            if path == "backlinks/summary/live":
+                raise KeyboardInterrupt
+
+        return self.audit(*self.OFF, before=before)
+
+    def test_a_partial_collection_is_completed_and_nothing_is_paid_twice(self):
+        stop, log, first, _ = self.stopped_after_three()
+        self.assertIsInstance(stop, KeyboardInterrupt)
+        self.assertEqual((len(first), self.names()), (4, [cli.PAID]))
+        data = self.saved()
+        self.assertEqual((data["partial"], len(data["answers"]), len(data["dataforseo"]["ledger"]["calls"])), (True, 3, 4))
+        self.assertIn(f"paid for so far (3 answers) is saved in {self.out / cli.PAID}. To go on and pay only for the missing part: ", self.the_line(log))
+
+        stop, log, rest, _ = self.audit(*self.OFF, "--reuse-dfs", str(self.out))
+        self.assertEqual((stop, self.names()), (None, ["audit.json", "digest.md"]))
+        self.assertIn("3 paid answers are reused and only the missing requests are paid", log)
+        answered = {dfs.request_key(a["endpoint"], a["task"]) for a in data["answers"]}
+        self.assertEqual((len(rest), answered & set(rest)), (14, set()))
+        result = self.saved("audit.json")["dataforseo"]
+        self.assertEqual((result["ledger"]["requests"], result["ledger"]["cost_usd"]), (18, round(17 * 0.01 + dfs.ESTIMATE["backlinks/summary/live"], 6)), "both runs, and the unanswered request at the estimate")
+
+        self.out = self.tmp / "in one go"
+        self.assertEqual(self.audit(*self.OFF)[0], None)
+        whole = self.saved("audit.json")["dataforseo"]
+        self.assertEqual({k: v for k, v in result.items() if k != "ledger"}, {k: v for k, v in whole.items() if k != "ledger"})
+
+    def test_the_cap_covers_both_runs(self):
+        self.stopped_after_three()
+        stop, _, sent, _ = self.audit(*self.OFF, "--reuse-dfs", str(self.out), "--dfs-budget", "0.06")
+        self.assertEqual((stop, sent), (None, []))
+        self.assertGreater(self.saved("audit.json")["dataforseo"]["ledger"]["skipped_budget"], 0)
+
+    def test_a_fault_inside_the_collection_keeps_the_answers(self):
+        with mock.patch.object(dfs, "norm_kw", side_effect=TypeError("odd row")):
+            stop, log, sent, _ = self.audit(*self.OFF)
+        self.assertIsInstance(stop, TypeError)
+        self.assertEqual(len(self.saved()["answers"]), len(sent))
+        self.the_line(log)
+        again = self.audit(*self.OFF, "--reuse-dfs", str(self.out))
+        self.assertEqual((again[0], len(sent) + len(again[2])), (None, 17))
+
+    def test_a_partial_file_is_only_completed_for_the_same_market_and_with_keys(self):
+        self.stopped_after_three()
+        before = self.saved()
+        for argv, keys, part in ((["--location-code", "2826"], "x", "--location-code 2840 --language en"), (["--language", "de"], "x", "--language en"), ([], None, "DATAFORSEO_USERNAME")):
+            with self.subTest(argv=argv, keys=keys):
+                stop, _, sent, crawled = self.audit(*self.OFF, *argv, "--reuse-dfs", str(self.out), keys=keys)
+                self.assertIn(part, str(stop))
+                self.assertIn("Nothing was crawled or paid", str(stop))
+                self.assertEqual((sent, crawled, self.saved()), ([], 0, before))
+
+    def test_requests_in_flight_when_the_run_was_killed_are_counted_as_paid(self):
+        ledger = {"requests": 1, "cost_usd": 0.01, "reserved_usd": 0.05, "skipped_budget": 0, "failed": 1, "errors": [dfs.OVERVIEW + ": HTTP 500"], "calls": [{"endpoint": "a", "cost_usd": 0.01, "reported": True}]}
+        client = dfs.DataForSEO(1.0, earlier={"answers": [], "dataforseo": {"ledger": ledger}})
+        self.assertEqual((client.ledger["cost_usd"], client.ledger["reserved_usd"], client.ledger["calls"][1]["reported"]), (0.06, 0.0, False))
+        self.assertFalse(client.ledger["errors"][0].startswith(dfs.OVERVIEW), "this call is made again, so its old error is not the reason for the new result")
+
+    def test_a_failed_write_leaves_no_file_that_reuse_would_accept(self):
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(cli.os, "fsync", side_effect=full), mock.patch.object(jev, "judge", side_effect=TypeError("odd answer")):
+            stop, log, _, _ = self.audit()
+        self.assertIsInstance(stop, TypeError)
+        self.assertEqual(self.names(), [])
+        self.assertIn("could not be saved", log)
+        self.assertNotIn("--reuse-dfs", log, "no promise about data that is not there")
+
+    def test_a_failed_write_keeps_the_file_before_it(self):
+        self.out.mkdir()
+        path = self.out / cli.PAID
+        cli.write_atomic(path, "first")
+        for error in (OSError(28, "No space left on device"), KeyboardInterrupt()):
+            for step in ("fsync", "replace"):
+                with self.subTest(step=step, error=error), mock.patch.object(cli.os, step, side_effect=error), self.assertRaises(type(error)):
+                    cli.write_atomic(path, "second")
+                self.assertEqual((self.names(), path.read_text(encoding="utf-8")), ([cli.PAID], "first"))
+
+    def test_a_damaged_file_stops_before_anything_is_paid(self):
+        self.stopped_after_three()
+        whole = (self.out / cli.PAID).read_text(encoding="utf-8")
+        for text in ("", whole[: len(whole) // 2], "{}", "[]", '{"partial": true, "site": {"domain": "example.org"}, "run": {"finished_at": "x"}}'):
+            with self.subTest(text[:20]):
+                (self.out / cli.PAID).write_text(text, encoding="utf-8")
+                stop, _, sent, crawled = self.audit(*self.OFF, "--reuse-dfs", str(self.out))
+                self.assertIsInstance(stop, SystemExit)
+                self.assertIn(cli.PAID, str(stop))
+                self.assertEqual((sent, crawled), ([], 0))
+
+    def test_the_same_command_again_does_not_pay_over_unused_data(self):
+        self.stopped_after_three()
+        before = self.saved()
+        stop, _, sent, crawled = self.audit(*self.OFF)
+        self.assertIn("--reuse-dfs", str(stop))
+        self.assertEqual((sent, crawled, self.saved()), ([], 0, before))
+
+    def test_a_finished_run_leaves_the_same_files_as_before(self):
+        self.assertEqual(self.audit(*self.OFF)[0], None)
+        self.assertEqual(self.names(), ["audit.json", "digest.md"])
+        self.assertNotIn("kept", self.saved("audit.json")["run"]["options"])
+
+    def test_reports_that_cannot_be_made_do_not_cost_the_data(self):
+        import jevseo.report
+
+        with mock.patch.object(jevseo.report, "build", side_effect=RuntimeError("no report")):
+            stop, log, _, _ = self.audit(*self.OFF, "--formats", "md", command="run")
+        self.assertIsInstance(stop, RuntimeError)
+        self.assertIn(f"saved in {self.out / 'audit.json'}", self.the_line(log))
+        self.assertEqual(self.audit(*self.OFF, "--reuse-dfs", str(self.out))[2], [])
+
+    def test_the_command_to_go_on_replaces_an_earlier_reuse_folder(self):
+        for words in (["run", "u", "--full"], ["run", "--reuse-dfs", "old", "u", "--full"], ["run", "u", "--reuse-dfs=old", "--full"], ["run", "--reuse", "old", "u", "--full"]):
+            with self.subTest(words):
+                self.assertTrue(cli.command_again(words, Path("new")).endswith(" run u --full --reuse-dfs new"))
+        self.assertIn("--render never", cli.command_again(["run", "u", "--render", "never"], Path("new")))
+
+    @unittest.skipIf(os.name == "nt", "sends the signal of Ctrl+C")
+    def test_a_real_ctrl_c_keeps_the_answers_that_are_on_their_way(self):
+        code = """if True:
+            import os, signal, sys, time
+            sys.path[:0] = sys.argv[1:3]
+            import test_audit2 as t
+            from unittest import mock
+            answers = t.DataForSEORequestTests()
+            def post(url, json, **kw):
+                path = url.removeprefix(t.dfs.BASE)
+                print(path, flush=True)
+                if path == "backlinks/summary/live":
+                    time.sleep(0.3)
+                    os.kill(os.getpid(), signal.SIGINT)
+                    time.sleep(0.5)
+                return mock.Mock(status_code=200, json=lambda: {"cost": 0.01, "tasks": [{"status_code": 20000, "result": [answers.answer(path, json[0])]}]})
+            t.crawl.crawl = lambda *a, **k: t.base.crawl_fixture()
+            t.dfs.secret, t.dfs.requests.post = lambda name: "x", post
+            t.cli.main(["audit", "https://example.org", "--full", "--no-jev", "--no-psi", "--out", sys.argv[3]])"""
+        out = subprocess.run([sys.executable, "-c", code, str(REPO), str(REPO / "tests"), str(self.out)], capture_output=True, text=True, timeout=100)
+        self.assertEqual(out.returncode, -2, out.stderr[-600:])
+        self.assertEqual((len(out.stdout.split()), len(self.saved()["answers"]), self.names()), (4, 4, [cli.PAID]))
+        self.assertIn("KeyboardInterrupt", out.stderr)
+        self.the_line(out.stderr)
+
+
 class ReportDataTests(unittest.TestCase):
     """Full-mode reports when DataForSEO answered only part of the calls."""
 

@@ -92,6 +92,8 @@ bin/jevseo audit https://example.com --full --reuse-dfs <dir>   # reuse DataForS
 bin/jevseo rescore jev-seo-reports/<dir>                        # rebuild findings and scores offline, no spend
 ```
 
+If a `--full` run stops halfway, the DataForSEO answers it paid for stay in `dataforseo.json` in its output folder, and one line, printed before any error text, shows the command that goes on with `--reuse-dfs`. Only answers that are still missing are paid for.
+
 ## What runs where, and what it costs
 
 <p align="left"><img src="docs/assets/pipeline.svg" alt="How a jev-seo audit runs" width="880"></p>

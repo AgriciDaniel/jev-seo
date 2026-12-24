@@ -8,6 +8,7 @@ not `rank_absolute`, which also counts SERP features.
 """
 from __future__ import annotations
 
+import json
 import math
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -55,26 +56,64 @@ def amount(cost) -> float | None:
     return float(cost) if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0 else None
 
 
+def request_key(path: str, task: dict) -> str:
+    return json.dumps([path, task], sort_keys=True)
+
+
+class PaidPool(ThreadPoolExecutor):
+    """After Ctrl+C or an error, requests that are not sent yet are dropped. The sent ones are paid for, so their answers are awaited."""
+
+    def __init__(self, workers: int, log):
+        super().__init__(max_workers=workers)
+        self.log = log
+
+    def __exit__(self, kind, err, trace):
+        if kind:
+            self.log("Stopping. Waiting for the paid DataForSEO requests that were already sent, to keep their answers.")
+        self.shutdown(wait=True, cancel_futures=kind is not None)
+
+
 class DataForSEO:
-    def __init__(self, budget_usd: float, log=print):
+    """`save(ledger, answers)` is called whenever the paid answers or the ledger change, so a run that dies keeps them.
+    `earlier` is the file of such a run: a request it holds the answer to is not sent again."""
+
+    def __init__(self, budget_usd: float, log=print, save=None, earlier: dict | None = None):
         self.auth = (secret("DATAFORSEO_USERNAME"), secret("DATAFORSEO_PASSWORD"))
         self.budget = budget_usd
         self.log = log
         self.lock = threading.Lock()
         self.ledger = {"requests": 0, "cost_usd": 0.0, "reserved_usd": 0.0, "skipped_budget": 0, "failed": 0, "errors": [], "calls": []}
+        self.save = save
+        self.answers = list(earlier["answers"]) if earlier else []
+        self.saved = {request_key(a["endpoint"], a["task"]): a["result"] for a in self.answers}
+        if earlier:
+            old = earlier["dataforseo"]["ledger"]
+            unanswered = round(old["reserved_usd"], 6)  # sent when the run was killed; charged at the estimate, like every cost nobody reported
+            self.ledger |= {"requests": old["requests"], "cost_usd": round(old["cost_usd"] + unanswered, 6), "failed": old["failed"],
+                            "errors": ["before the restart: " + e.removeprefix("before the restart: ") for e in old["errors"]],
+                            "calls": old["calls"] + ([{"endpoint": "sent, but no answer was saved", "cost_usd": unanswered, "reported": False}] if unanswered else [])}
+
+    def keep(self) -> None:
+        """Call with the lock held."""
+        if self.save and self.answers:
+            self.save(self.ledger, self.answers)
 
     @property
     def available(self) -> bool:
         return all(self.auth)
 
     def post(self, path: str, task: dict) -> dict | None:
+        key = request_key(path, task)
+        if key in self.saved:
+            return self.saved[key]
         est = ESTIMATE.get(path, 0.05)
         with self.lock:
             if self.ledger["cost_usd"] + self.ledger["reserved_usd"] + est > self.budget:
                 self.ledger["skipped_budget"] += 1
                 return None
             self.ledger["reserved_usd"] += est
-        cost = None
+            self.keep()
+        cost = result = None
         try:
             r = requests.post(BASE + path, auth=self.auth, json=[task], timeout=120)
             data = r.json()
@@ -87,7 +126,8 @@ class DataForSEO:
             if r.status_code != 200 or bad or not t:
                 bad = bad or t or data
                 raise RuntimeError(f"HTTP {r.status_code}, {bad.get('status_code')} {bad.get('status_message') or data.get('status_message') or 'no task in the answer'}")
-            return (t.get("result") or [None])[0] or {}
+            result = (t.get("result") or [None])[0] or {}
+            return result
         except Exception as err:  # noqa: BLE001  a failed call is recorded, never fatal
             with self.lock:
                 self.ledger["failed"] += 1
@@ -101,6 +141,9 @@ class DataForSEO:
                 charged = est if cost is None else cost
                 self.ledger["cost_usd"] = round(self.ledger["cost_usd"] + charged, 6)
                 self.ledger["calls"].append({"endpoint": path, "cost_usd": charged, "reported": cost is not None})
+                if result is not None:
+                    self.answers.append({"endpoint": path, "task": task, "result": result})
+                self.keep()
 
 
 STOP = {"for", "of", "in", "the", "a", "an", "to", "and", "on", "with", "best", "top"}
@@ -130,8 +173,8 @@ def keyword_row(item: dict) -> dict:
     }
 
 
-def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log=print) -> dict:
-    dfs = DataForSEO(budget, log)
+def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log=print, save=None, earlier: dict | None = None) -> dict:
+    dfs = DataForSEO(budget, log, save, earlier)
     out = {"available": dfs.available, "location_code": loc, "language_code": lang, "ledger": dfs.ledger}
     if not dfs.available:
         log("DATAFORSEO_USERNAME or DATAFORSEO_PASSWORD not found: full mode skipped.")
@@ -140,7 +183,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     ORGANIC = {"item_types": ["organic"]}  # the Labs default also returns paid ads, which are not rankings
 
     log("DataForSEO: visibility overview, rankings, competitors, backlinks")
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with PaidPool(4, log) as pool:
         f_over = pool.submit(dfs.post, OVERVIEW, {"target": domain, **L})
         f_rank = pool.submit(dfs.post, "dataforseo_labs/google/ranked_keywords/live", {"target": domain, **L, **ORGANIC, "limit": 200, "order_by": ["keyword_data.keyword_info.search_volume,desc"]})
         f_comp = pool.submit(dfs.post, "dataforseo_labs/google/competitors_domain/live", {"target": domain, **L, **ORGANIC, "limit": 20, "exclude_top_domains": True})
@@ -189,7 +232,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     for i, r in enumerate(rivals[:2]):
         jobs[f"gap{i}"] = ("dataforseo_labs/google/domain_intersection/live", {"target1": r, "target2": domain, "intersections": False, **L, **ORGANIC, "limit": 30,
                                                                               "order_by": ["keyword_data.keyword_info.search_volume,desc"], "filters": ["first_domain_serp_element.rank_group", "<=", 20]})
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with PaidPool(4, log) as pool:
         res = dict(zip(jobs, pool.map(lambda j: dfs.post(*j), jobs.values())))
     out["referring_domains"] = [{"domain": bare(i.get("target")), "referring_domains": i.get("referring_domains"), "referring_main_domains": i.get("referring_main_domains")} for i in items(res.get("bulk"))]
     ideas, seen = [], {norm_kw(k["keyword"]) for k in ranked}
@@ -216,7 +259,7 @@ def collect(domain: str, homepage: dict, loc: int, lang: str, budget: float, log
     targets = list(dict.fromkeys(k["keyword"] for k in competing + sorted(ranked, key=lambda k: -(k["volume"] or 0))))[:5]
     log(f"DataForSEO: live Google results for {len(targets)} keywords, AI answer mentions")
     serp_jobs = [("serp/google/organic/live/advanced", {"keyword": k, **L, "depth": 10, "load_async_ai_overview": True}) for k in targets]
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with PaidPool(5, log) as pool:
         serp_res = list(pool.map(lambda j: dfs.post(*j), serp_jobs))
         f_ment = pool.submit(dfs.post, "ai_optimization/llm_mentions/search_mentions/live", {"target": [{"domain": domain}], **L, "limit": 20})
         ment = f_ment.result()

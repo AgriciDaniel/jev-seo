@@ -11,7 +11,8 @@ homepage URL
   -> checks.py    52 deterministic rules, each with severity, fix, source URL, effort, heuristic flag
   -> jev.py       site request, one request per page, batched pair requests; ledger and budget cap
   -> dfs.py       (--full) DataForSEO: overview, ranked keywords, competitors, backlinks, bulk referring
-                  domains, keyword suggestions and ideas, domain gaps, live SERPs, LLM mentions; budget cap
+                  domains, keyword suggestions and ideas, domain gaps, live SERPs, LLM mentions; budget cap;
+                  answers are kept in dataforseo.json until audit.json is written
   -> jev.py       (--full) keyword relevance, other-brand check and best page, 8 keywords per request
   -> psi.py       PageSpeed Insights mobile and desktop: CrUX field data and Lighthouse lab scores
   -> score.py     Jev findings, area scores, overall score with caps, ranked actions
