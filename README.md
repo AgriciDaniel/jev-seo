@@ -2,6 +2,16 @@
 
 # ![jev-seo](docs/assets/banner.png)
 
+<!-- partner:dataforseo start -->
+<p align="center">
+  <a href="https://l.dataforseo.com/4wk8EMo"><picture>
+    <source media="(max-width: 540px)" srcset=".github/partner/dataforseo-card-phone.svg" />
+    <img src=".github/partner/dataforseo-card.svg" width="1200" alt="DataForSEO, official SEO data partner, paid partnership. Live SERP, keyword and backlink data for Jev SEO. Pay as you go. Get API key." />
+  </picture></a><br />
+  <sub>Paid partnership with DataForSEO</sub>
+</p>
+<!-- partner:dataforseo end -->
+
 [![version](https://img.shields.io/badge/version-0.1.1-d45bb6?style=flat-square&labelColor=0b0b0b)](CHANGELOG.md)
 [![checks](https://github.com/AgriciDaniel/jev-seo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AgriciDaniel/jev-seo/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-666666?style=flat-square&labelColor=0b0b0b)](LICENSE)
@@ -100,7 +110,7 @@ bin/jevseo rescore jev-seo-reports/<dir>                        # rebuild findin
 | JavaScript rendering for script-only pages | Local headless Chromium (Playwright, optional) | Free |
 | Core Web Vitals and Lighthouse | Google PageSpeed Insights API | Free |
 | Page, site and keyword judgments | TypeSafe Jev API | 0.042 USD per million input tokens; about 0.00015 USD per page |
-| Rankings, keywords, competitors, backlinks, live SERPs, AI mentions (`--full`) | DataForSEO API | Reported per call; about 0.30 USD per site |
+| Rankings, keywords, competitors, backlinks, live SERPs, AI mentions (`--full`) | [DataForSEO API](https://l.dataforseo.com/4wk8EMo) (paid partnership) | Reported per call; about 0.30 USD per site |
 
 Both paid APIs sit behind hard caps (`--jev-budget`, default 0.25 USD; `--dfs-budget`, default 1.00 USD) checked before every request, and every call is in the report's cost ledger. Keys come from the environment or a `.env` file (see [.env.example](.env.example)): `TYPESAFE_API_KEY`, optionally `PAGESPEED_API_KEY` (without it PageSpeed is often rate limited), and for `--full` `DATAFORSEO_USERNAME` and `DATAFORSEO_PASSWORD`. Without the TypeSafe key the audit still runs, marks the Jev sections as not assessed, and labels the score a partial audit.
 
