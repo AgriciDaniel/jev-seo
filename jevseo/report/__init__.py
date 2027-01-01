@@ -32,7 +32,7 @@ def load_narrative(folder: Path, data: dict) -> dict:
     path = folder / "narrative.json"
     ids = {a["action_id"] for a in data["actions"]}
     if path.is_file():
-        n = json.loads(path.read_text())
+        n = json.loads(path.read_text(encoding="utf-8"))
         missing = NARRATIVE_KEYS - set(n)
         if missing:
             raise SystemExit(f"narrative.json is missing {sorted(missing)}")
@@ -334,7 +334,7 @@ def view_model(d: dict, folder: Path) -> dict:
 
 
 def build(folder: Path, formats: list[str], log=print) -> dict:
-    data = json.loads((folder / "audit.json").read_text())
+    data = json.loads((folder / "audit.json").read_text(encoding="utf-8"))
     log("building charts")
     vm = view_model(data, folder)
     written = {}

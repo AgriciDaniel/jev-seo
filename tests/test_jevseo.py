@@ -398,16 +398,16 @@ class RenderTests(unittest.TestCase):
                 "scores": score.score(crawl, findings, judged, None, dfs), "actions": score.actions(findings, judged, 4)}
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
-        (tmp / "audit.json").write_text(json.dumps(data))
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
         self.assertIn("JEV-001", digest(data))
         if narrative is not None:
-            (tmp / "narrative.json").write_text(json.dumps(narrative))
+            (tmp / "narrative.json").write_text(json.dumps(narrative, ensure_ascii=False), encoding="utf-8")
         return tmp, build(tmp, ["pdf", "xlsx", "md"], log=lambda *_: None)
 
     def test_all_formats(self):
         tmp, out = self.build()
         self.assertEqual(out["pdf"].read_bytes()[:5], b"%PDF-")
-        self.assertIn("## Priority actions", out["md"].read_text())
+        self.assertIn("## Priority actions", out["md"].read_text(encoding="utf-8"))
         from openpyxl import load_workbook
 
         wb = load_workbook(out["xlsx"])
@@ -421,7 +421,7 @@ class RenderTests(unittest.TestCase):
 
     def test_full_mode_renders_visibility(self):
         tmp, out = self.build(full=True)
-        md = out["md"].read_text()
+        md = out["md"].read_text(encoding="utf-8")
         self.assertIn("## Search visibility (DataForSEO)", md)
         self.assertIn("boiler service leeds", md)
         self.assertNotIn("car insurance", md)
@@ -444,10 +444,10 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(data["scores"]["partial"])
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
-        (tmp / "audit.json").write_text(json.dumps(data))
+        (tmp / "audit.json").write_text(json.dumps(data), encoding="utf-8")
         self.assertIn("PARTIAL AUDIT", digest(data))
         out = build(tmp, ["pdf", "xlsx", "md"], log=lambda *_: None)
-        self.assertIn("Partial audit", out["md"].read_text())
+        self.assertIn("Partial audit", out["md"].read_text(encoding="utf-8"))
         self.assertEqual(out["pdf"].read_bytes()[:5], b"%PDF-")
 
     def test_narrative_rejects_unknown_ids(self):
@@ -458,13 +458,30 @@ class RenderTests(unittest.TestCase):
         tmp, out = self.build({"executive_summary": ["Score 57 with confidence 0.89 across JEV-001."], "strengths": [], "risks": [], "plan": []})
         from jevseo.report import load_narrative
 
-        n = load_narrative(tmp, json.loads((tmp / "audit.json").read_text()))
+        n = load_narrative(tmp, json.loads((tmp / "audit.json").read_text(encoding="utf-8")))
         self.assertIn("0.89", n["unverified_numbers"])
         self.assertIn("57", n["unverified_numbers"])
 
+    def test_utf8_reports_with_cp1252_default(self):
+        from unittest import mock
+
+        read_text, write_text = Path.read_text, Path.write_text
+
+        def read(path, encoding=None, **kwargs):
+            return read_text(path, encoding=encoding or "cp1252", **kwargs)
+
+        def write(path, data, encoding=None, **kwargs):
+            return write_text(path, data, encoding=encoding or "cp1252", **kwargs)
+
+        summary = "Café 東京: JEV-001."
+        with mock.patch.object(Path, "read_text", read), mock.patch.object(Path, "write_text", write):
+            _, out = self.build({"executive_summary": [summary], "strengths": [], "risks": [], "plan": []})
+        self.assertIn(summary, out["md"].read_text(encoding="utf-8"))
+        self.assertIn(summary, out["pdf"].with_suffix(".html").read_text(encoding="utf-8"))
+
     def test_narrative_used(self):
         tmp, out = self.build({"executive_summary": ["Custom verdict about JEV-001."], "strengths": ["s"], "risks": ["r"], "plan": [{"horizon": "This week", "items": ["JEV-001"]}]})
-        self.assertIn("Custom verdict about JEV-001.", out["md"].read_text())
+        self.assertIn("Custom verdict about JEV-001.", out["md"].read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

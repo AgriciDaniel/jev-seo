@@ -66,7 +66,7 @@ def audit(args) -> Path:
     stage(3, f"location {args.location_code}, language {args.language}, budget ${args.dfs_budget:.2f}" if args.full else "skipped (add --full for rankings, keywords and backlinks)")
     t = time.monotonic()
     if args.full and args.reuse_dfs:
-        prev = json.loads((Path(args.reuse_dfs) / "audit.json").read_text())
+        prev = json.loads((Path(args.reuse_dfs) / "audit.json").read_text(encoding="utf-8"))
         if prev["site"]["domain"] != site["domain"] or not prev.get("dataforseo"):
             raise SystemExit(f"--reuse-dfs: {args.reuse_dfs} holds no DataForSEO data for {site['domain']}")
         dfs = prev["dataforseo"] | {"reused_from": prev["run"]["finished_at"]}
@@ -116,8 +116,8 @@ def audit(args) -> Path:
         "scores": scores,
         "actions": acts,
     }
-    (out / "audit.json").write_text(json.dumps(data, indent=1, default=str))
-    (out / "digest.md").write_text(digest(data))
+    (out / "audit.json").write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
+    (out / "digest.md").write_text(digest(data), encoding="utf-8")
     log(f"audit written: {out / 'audit.json'}")
     log(f"score {scores['overall']} ({scores['grade']}{', partial' if scores.get('partial') else ''}), {len(acts)} actions, Jev ${judged.get('ledger', {}).get('cost_usd', 0):.4f}" + (f", DataForSEO ${dfs['ledger']['cost_usd']:.4f}" if dfs else ""))
     return out
@@ -224,7 +224,7 @@ def rescore(args) -> None:
     from jevseo import checks, score
 
     folder = Path(args.dir)
-    d = json.loads((folder / "audit.json").read_text())
+    d = json.loads((folder / "audit.json").read_text(encoding="utf-8"))
     site = dict(d["site"], pages=d["pages"])
     findings = checks.run_checks(site) + score.jev_findings(site, d["jev"]) + score.dfs_findings(site, d["jev"], d.get("dataforseo")) + perf_findings(d.get("performance"))
     d["findings"] = findings
@@ -232,8 +232,8 @@ def rescore(args) -> None:
     d["scores"] = score.score(site, findings, d["jev"], d.get("performance"), d.get("dataforseo"))
     d["actions"] = score.actions(findings, d["jev"], len(checks.html_pages(site)))
     d["run"]["rescored_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    (folder / "audit.json").write_text(json.dumps(d, indent=1, default=str))
-    (folder / "digest.md").write_text(digest(d))
+    (folder / "audit.json").write_text(json.dumps(d, indent=1, default=str), encoding="utf-8")
+    (folder / "digest.md").write_text(digest(d), encoding="utf-8")
     log(f"rescored: {d['scores']['overall']} ({d['scores']['grade']}), {len(d['actions'])} actions. Action IDs may have changed; re-check narrative.json.")
 
 
