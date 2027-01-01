@@ -381,15 +381,22 @@ class DataForSEOTests(unittest.TestCase):
             self.assertEqual(client.post("backlinks/summary/live", {}), {"ok": 1})
         self.assertEqual(client.ledger["cost_usd"], ESTIMATE["backlinks/summary/live"])
 
+    def test_no_rankings_is_not_assessed_with_its_own_reason(self):
+        dfs = dfs_fixture() | {"overview": None, "ranked": [], "ranked_total": None}
+        sc = score.score(self.crawl, checks.run_checks(self.crawl), self.judged, None, dfs)
+        self.assertIsNone(sc["categories"]["visibility"])
+        self.assertIn("no ranking data", sc["notes"]["visibility"])
+        self.assertNotIn("--full", sc["notes"]["visibility"])
+
 
 class RenderTests(unittest.TestCase):
-    def build(self, narrative=None, full=False):
+    def build(self, narrative=None, full=False, dfs=None):
         from jevseo.cli import digest
         from jevseo.report import build
 
         crawl = crawl_fixture()
         judged = judged_fixture(crawl) | ({"keywords": keyword_judgments()} if full else {})
-        dfs = dfs_fixture() if full else None
+        dfs = dfs or (dfs_fixture() if full else None)
         findings = checks.run_checks(crawl) + score.jev_findings(crawl, judged) + score.dfs_findings(crawl, judged, dfs)
         data = {"schema_version": "1.0", "tool": {"name": "jev-seo", "version": "test"},
                 "run": {"started_at": "2026-09-21T10:00:00+00:00", "finished_at": "2026-09-21T10:05:00+00:00", "timings_s": {}, "options": {}},
@@ -428,6 +435,19 @@ class RenderTests(unittest.TestCase):
         from openpyxl import load_workbook
 
         self.assertTrue({"Rankings", "Opportunities", "Competitors", "SERPs", "AI mentions"} <= set(load_workbook(out["xlsx"]).sheetnames))
+
+    def test_full_mode_without_rankings_renders_na(self):
+        dfs = dfs_fixture() | {"overview": None, "ranked": [], "ranked_total": None, "serps": []}
+        tmp, out = self.build(full=True, dfs=dfs)
+        self.assertEqual(out["pdf"].read_bytes()[:5], b"%PDF-")
+        md = out["md"].read_text()
+        self.assertIn("| n/a | n/a |", md)
+        self.assertIn("no ranking data", md)
+        from openpyxl import load_workbook
+
+        ws = load_workbook(out["xlsx"])["Competitors"]
+        self.assertIn("(this site)", ws["A2"].value)
+        self.assertIsNone(ws["E2"].value)  # unmeasured ETV stays empty, not 0
 
     def test_no_jev_audit_renders_and_is_marked_partial(self):
         from jevseo.cli import digest
